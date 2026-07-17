@@ -133,32 +133,59 @@ std::pair<Block*, std::size_t> BlockDocument::locateInsertBoundary(std::size_t i
         anchorIdx = 0;
     }
 
+    Block* boundary = nullptr; // set when landing exactly at a block boundary (offset 0).
+
     if (index >= anchorIdx) {
         std::size_t seen = anchorIdx;
         for (Block* b = anchor; b; b = b->right) {
-            if (index == seen)
-                return {b, 0};
+            if (index == seen) {
+                boundary = b;
+                break;
+            }
             const std::size_t visLen = b->deleted ? 0 : b->length();
             if (!b->deleted && index < seen + visLen)
                 return {b, index - seen};
             seen += visLen;
         }
-        if (index == seen)
-            return {nullptr, 0};
-        throw std::out_of_range("crdt::BlockDocument: index past end of document");
+        if (!boundary) {
+            if (index == seen)
+                return {nullptr, 0}; // genuinely nothing left after `anchor` -- doc end.
+            throw std::out_of_range("crdt::BlockDocument: index past end of document");
+        }
+    } else {
+        std::size_t seen = anchorIdx;
+        for (Block* b = anchor ? anchor->left : nullptr; b; b = b->left) {
+            const std::size_t visLen = b->deleted ? 0 : b->length();
+            const std::size_t seenAtStart = seen - visLen;
+            if (index == seenAtStart) {
+                boundary = b;
+                break;
+            }
+            if (!b->deleted && index > seenAtStart && index < seen)
+                return {b, index - seenAtStart};
+            seen = seenAtStart;
+        }
+        if (!boundary)
+            throw std::out_of_range("crdt::BlockDocument: index past end of document");
     }
 
-    std::size_t seen = anchorIdx;
-    for (Block* b = anchor ? anchor->left : nullptr; b; b = b->left) {
-        const std::size_t visLen = b->deleted ? 0 : b->length();
-        const std::size_t seenAtStart = seen - visLen;
-        if (index == seenAtStart)
-            return {b, 0};
-        if (!b->deleted && index > seenAtStart && index < seen)
-            return {b, index - seenAtStart};
-        seen = seenAtStart;
-    }
-    throw std::out_of_range("crdt::BlockDocument: index past end of document");
+    // Canonicalize to the EARLIEST block in document order that also starts
+    // at visible index `index`. A run of consecutive tombstoned blocks all
+    // share the same boundary (each contributes 0 visible chars), so
+    // walking forward/backward from an arbitrary hint can land anywhere
+    // inside such a run -- but Document::visibleIndexToItemPos always
+    // returns the leftmost (first array index where index==seen), and
+    // localInsert's originLeft/originRight capture must match that exactly
+    // for the two backends to agree (this is *not* just a style choice:
+    // different tombstones in the run are different ids, so picking the
+    // wrong one produces a structurally different InsertOp). Any left
+    // neighbor that is itself deleted necessarily starts at this same
+    // boundary too (a tombstone's boundaryBefore == its own boundaryAfter),
+    // so this walk is safe to keep extending until it hits a live block or
+    // the document start.
+    while (boundary->left && boundary->left->deleted)
+        boundary = boundary->left;
+    return {boundary, 0};
 }
 
 std::pair<Block*, std::size_t> BlockDocument::locateVisibleChar(std::size_t index) const {
