@@ -20,7 +20,7 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
 - [x] File open/save; dirty indicator; status bar
 - [x] Usable dogfood test: edit this file in the editor
 
-## Phase 2 — CRDT core library — Stage A+B DONE (2026-07-17), Stage C/D deferred
+## Phase 2 — CRDT core library — DONE (2026-07-17)
 - [x] Naive per-char YATA: Id, Item, integrate(), localInsert/localDelete/applyRemote
 - [x] text(), stateVector(), diffSince()
 - [x] OpBuffer (causal deferral) with tests
@@ -28,8 +28,8 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
 - [x] RapidCheck property suite: N replicas, random ops, random delivery orders → convergence, idempotence
 - [x] Interleaving-anomaly targeted test
 - [x] RGA-variant integrate() behind a switch (talking point)
-- [ ] Block/run-length compression; naive version kept as differential oracle
-- [ ] Bench harness: automerge-perf trace fetch + replay benchmark (before/after numbers recorded)
+- [x] Block/run-length compression; naive version kept as differential oracle
+- [x] Bench harness: automerge-perf trace fetch + replay benchmark (before/after numbers recorded)
 - [x] Thousands of randomized trials passing, zero divergence, ASan/UBSan green
 
 ## Phase 3 — Networking & delta sync
@@ -154,3 +154,57 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
   A/B. `bench/bench_stub.cpp` currently runs one real (not placeholder) micro-benchmark showing
   the expected naive O(N²) sequential-insert cost — useful context for Stage C's "before" story,
   not the Stage D deliverable itself.
+- 2026-07-17: Phase 2 Stage C (block/run-length compression) and Stage D (automerge-perf bench
+  harness) built by a subagent in an isolated worktree (one resume after a transient connection
+  drop mid-task; no work lost — it picked back up from its own uncommitted files). Merged into
+  main with zero conflicts; this orchestrating session independently re-verified everything before
+  and after merge: from-scratch rebuilds green under `debug` and `asan-ubsan` (68/68 tests, zero
+  sanitizer findings), an extra 100k-150k local property trials re-run directly, and the real
+  benchmark re-executed from scratch (numbers below reproduced within normal run-to-run variance).
+  **`BlockDocument`** (`crdt/block.h`, `crdt/block_document.{h,cpp}`) is a separate class next to
+  the untouched naive `Document` (confirmed byte-identical via `git diff` pre/post-merge — it is
+  the differential-test oracle, as the phase file requires), implementing the same public API but
+  with run-length-compressed storage: block = a run of chars sharing one `originLeft`/`originRight`
+  (of the run's first char, at creation time); local sequential typing extends the current block
+  instead of allocating one block per keystroke; `split()` cleaves a block at a char offset for
+  mid-block inserts/deletes/remote origins, rewiring both the historical origin pointers and the
+  current doubly-linked `left`/`right` neighbors. Storage: pointer-stable `std::list<Block>` +
+  explicit doubly-linked list + per-agent sorted `(startSeq, Block*)` index (binary search) + a
+  cached position hint for local-typing locality. Only the default YataMod rule is ported to
+  blocks (RGA/Fugue-for-blocks explicitly out of scope, per the phase file's "nice-to-have").
+  Local inserts skip the YATA conflict-scan entirely (provably a no-op since a local edit's
+  origins are always the current immediate neighbors) — an optimization not spelled out in the
+  phase file, discovered and documented during implementation.
+  **Testing:** `tests/crdt_properties.cpp` was restructured to run the full property suite
+  (convergence, order-independence, idempotence, delta-sync, interleaving-anomaly) against both
+  `Document` and `BlockDocument`, plus a new naive-vs-block differential property (single-replica
+  and concurrent multi-replica scripts). 150k+ documented local trials across debug+asan-ubsan,
+  zero divergence — **one real bug found and fixed** via the differential oracle: the block
+  position-hint walk could resolve to a non-leftmost block among same-boundary tombstones, giving
+  a different `originRight` than the naive walk's always-leftmost rule; fixed by canonicalizing to
+  the leftmost block of the tombstone run. A second real bug was caught by the *memory* benchmark's
+  custom counting allocator under UBSan: `alignof(std::max_align_t)` reports 8 on this toolchain
+  even though `operator new` actually guarantees 16-byte alignment — fixed via
+  `__STDCPP_DEFAULT_NEW_ALIGNMENT__`.
+  **Bench harness** (`bench/fetch_trace.sh` + `convert_trace.py`, gitignored `bench/data/`,
+  `bench/bench_replay.cpp`, `bench/counting_allocator.{h,cpp}`, `bench/trace.{h,cpp}`): fetches and
+  converts the real automerge-perf editing trace; loader-verified exact counts (259,778 edits =
+  182,315 ins + 77,463 del, final text 104,852 chars) both by the subagent and independently by
+  this session. **Full-trace replay, Release build, macOS arm64/AppleClang 21 (re-run and confirmed
+  by this session):**
+  | | wall-clock | ops/sec | bytes/char | peak heap |
+  |---|---|---|---|---|
+  | BlockDocument | ~316 ms | ~824k | 407.5 | 42.7 MB |
+  | naive Document | ~41.3 s | ~6.3k | 600.0 | 62.9 MB |
+  | std::string (baseline, no CRDT metadata) | 75 ms | 3.46M | — | — |
+  Block is **~130x faster** than naive and cuts bytes/char **~1.5x** (item count dropped 2.2x,
+  182,315→83,287 blocks, but the still-uncompressed append-only op log is shared overhead that
+  dampens the memory win vs. the entry-count win — worth revisiting in Phase 6 if the memory number
+  needs to look better for the writeup). std::string is still ~4x faster than the block CRDT and
+  ~535x faster than naive — expected and worth keeping in the README's honest-framing section.
+  Both replays' final text verified byte-identical to automerge-perf's documented output (a hard
+  check in the benchmark, not eyeballed). Naive ran the *full* trace in ~41s, not just a documented
+  prefix — turned out tractable, contrary to the phase file's expectation that it might grind to a
+  halt.
+  **Phase 2 is now fully complete, all Stages A-D.** These are real numbers ready to drop into the
+  Phase 6 README/resume bullets as-is.
