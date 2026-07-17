@@ -12,7 +12,9 @@ add_executable(editor_tests
     gap_buffer.cpp
     text_buffer.cpp
     editor_state.cpp
+    file_io.cpp
     gap_buffer_test.cpp
+    integration_test.cpp
 )
 target_link_libraries(editor_tests PRIVATE Catch2::Catch2WithMain)
 target_include_directories(editor_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
