@@ -1,6 +1,7 @@
 add_library(crdt STATIC
     types.cpp
     document.cpp
+    block_document.cpp
     op_buffer.cpp
     encode.cpp
 )
