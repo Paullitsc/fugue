@@ -99,15 +99,13 @@ IntegrateAlgorithm genAlgorithm() {
 template <typename Doc>
 struct Backend; // no generic definition -- only the two explicit specializations below exist.
 
-template <>
-struct Backend<Document> {
+template <> struct Backend<Document> {
     static Document make(AgentId agent, IntegrateAlgorithm algo) {
         return Document(agent, algo);
     }
 };
 
-template <>
-struct Backend<BlockDocument> {
+template <> struct Backend<BlockDocument> {
     // BlockDocument only implements YataMod (see block_document.h) -- the
     // algo parameter exists purely so callers can share one code path with
     // the Document backend; it's ignored here.
@@ -120,8 +118,7 @@ struct Backend<BlockDocument> {
 // generic over the document backend. Same causal-deferral semantics: stash
 // on Deferred, drain transitively when the missing dep lands. See the file
 // header comment for why this isn't just a generic-ified crdt::OpBuffer.
-template <typename Doc>
-class TestOpBuffer {
+template <typename Doc> class TestOpBuffer {
 public:
     explicit TestOpBuffer(Doc& doc) : doc_(&doc) {}
 
@@ -159,8 +156,7 @@ private:
 
 // ---- harness (templated over the document backend) -----------------------
 
-template <typename Doc>
-std::vector<Doc> makeReplicas(int n, IntegrateAlgorithm algo) {
+template <typename Doc> std::vector<Doc> makeReplicas(int n, IntegrateAlgorithm algo) {
     std::vector<Doc> docs;
     docs.reserve(static_cast<std::size_t>(n));
     for (int i = 0; i < n; ++i)
@@ -195,8 +191,7 @@ void runScript(std::vector<Doc>& docs, const std::vector<ScriptOp>& script) {
 // need a whole replica set (e.g. two independently-diverging replicas).
 // `genScript(1, ...)` only ever generates replica == 0, so every op targets
 // `doc`.
-template <typename Doc>
-void runScriptSingle(Doc& doc, const std::vector<ScriptOp>& script) {
+template <typename Doc> void runScriptSingle(Doc& doc, const std::vector<ScriptOp>& script) {
     for (const ScriptOp& op : script) {
         const std::size_t visibleLen = doc.text().size();
         if (op.isInsert) {
@@ -214,8 +209,7 @@ void runScriptSingle(Doc& doc, const std::vector<ScriptOp>& script) {
     }
 }
 
-template <typename Doc>
-std::vector<Op> collectAllOps(const std::vector<Doc>& docs) {
+template <typename Doc> std::vector<Op> collectAllOps(const std::vector<Doc>& docs) {
     std::vector<Op> all;
     for (const Doc& doc : docs) {
         std::vector<Op> mine = doc.diffSince({});
@@ -246,8 +240,7 @@ std::string deliverShuffled(std::vector<Op> ops, IntegrateAlgorithm algo, unsign
 // Property 1: convergence. N in {2..5} replicas, M random ops each, all ops
 // delivered to all replicas in independently shuffled orders -> byte-
 // identical text().
-template <typename Doc>
-void propConvergence() {
+template <typename Doc> void propConvergence() {
     const int n = *rc::gen::inRange(2, 6); // 2..5
     const IntegrateAlgorithm algo = genAlgorithm();
     const std::vector<ScriptOp> script = genScript(n, 40);
@@ -271,8 +264,7 @@ void propConvergence() {
 // orders -> identical result. (Property 1 already exercises N independently-
 // shuffled orders; this is the narrower two-order form called out explicitly
 // in the phase spec.)
-template <typename Doc>
-void propOrderIndependence() {
+template <typename Doc> void propOrderIndependence() {
     const int n = *rc::gen::inRange(2, 6);
     const IntegrateAlgorithm algo = genAlgorithm();
     const std::vector<ScriptOp> script = genScript(n, 40);
@@ -283,13 +275,13 @@ void propOrderIndependence() {
 
     const unsigned seedA = *rc::gen::arbitrary<unsigned>();
     const unsigned seedB = *rc::gen::distinctFrom(seedA);
-    RC_ASSERT(deliverShuffled<Doc>(allOps, algo, seedA) == deliverShuffled<Doc>(allOps, algo, seedB));
+    RC_ASSERT(deliverShuffled<Doc>(allOps, algo, seedA) ==
+              deliverShuffled<Doc>(allOps, algo, seedB));
 }
 
 // Property 3: idempotence. Re-deliver a random subset of already-applied ops
 // 2-3x -> no change.
-template <typename Doc>
-void propIdempotence() {
+template <typename Doc> void propIdempotence() {
     const int n = *rc::gen::inRange(2, 6);
     const IntegrateAlgorithm algo = genAlgorithm();
     const std::vector<ScriptOp> script = genScript(n, 40);
@@ -319,8 +311,7 @@ void propIdempotence() {
 // independently (no shared history beyond an optional common prefix), then
 // exchange diffSince(peer.stateVector()) both ways and converge.
 // Pre-verifies Phase 3's sync protocol logic without a network.
-template <typename Doc>
-void propDeltaSync() {
+template <typename Doc> void propDeltaSync() {
     const IntegrateAlgorithm algo = genAlgorithm();
     Doc a = Backend<Doc>::make(1, algo);
     Doc b = Backend<Doc>::make(2, algo);
@@ -356,13 +347,13 @@ void propDeltaSync() {
 
 TEST_CASE("crdt property suite (naive Document)", "[crdt][property]") {
     rc::prop("convergence: N replicas, random ops, independently shuffled delivery converge",
-              &propConvergence<Document>);
+             &propConvergence<Document>);
     rc::prop("order-independence: two different delivery orders of the same ops agree",
-              &propOrderIndependence<Document>);
+             &propOrderIndependence<Document>);
     rc::prop("idempotence: redelivering a random subset of ops changes nothing",
-              &propIdempotence<Document>);
+             &propIdempotence<Document>);
     rc::prop("delta-sync: exchanging diffSince(peer.stateVector()) both ways converges",
-              &propDeltaSync<Document>);
+             &propDeltaSync<Document>);
 }
 
 // Stage C: the same four properties, unchanged in substance, run against the
@@ -370,13 +361,13 @@ TEST_CASE("crdt property suite (naive Document)", "[crdt][property]") {
 // everything" acceptance bar, not just the differential check below.
 TEST_CASE("crdt property suite (BlockDocument)", "[crdt][property][block]") {
     rc::prop("convergence: N replicas, random ops, independently shuffled delivery converge",
-              &propConvergence<BlockDocument>);
+             &propConvergence<BlockDocument>);
     rc::prop("order-independence: two different delivery orders of the same ops agree",
-              &propOrderIndependence<BlockDocument>);
+             &propOrderIndependence<BlockDocument>);
     rc::prop("idempotence: redelivering a random subset of ops changes nothing",
-              &propIdempotence<BlockDocument>);
+             &propIdempotence<BlockDocument>);
     rc::prop("delta-sync: exchanging diffSince(peer.stateVector()) both ways converges",
-              &propDeltaSync<BlockDocument>);
+             &propDeltaSync<BlockDocument>);
 }
 
 // ---- Property 5: naive-vs-block differential -----------------------------
@@ -405,29 +396,27 @@ TEST_CASE("crdt property suite: naive vs block differential", "[crdt][property][
         RC_ASSERT(naive.text() == block.text());
     });
 
-    rc::prop(
-        "multi-replica concurrent script, random delivery order: naive and block agree", []() {
-            const int n = *rc::gen::inRange(2, 6);
-            const std::vector<ScriptOp> script = genScript(n, 40);
+    rc::prop("multi-replica concurrent script, random delivery order: naive and block agree", []() {
+        const int n = *rc::gen::inRange(2, 6);
+        const std::vector<ScriptOp> script = genScript(n, 40);
 
-            std::vector<Document> naiveDocs =
-                makeReplicas<Document>(n, IntegrateAlgorithm::YataMod);
-            std::vector<BlockDocument> blockDocs =
-                makeReplicas<BlockDocument>(n, IntegrateAlgorithm::YataMod);
-            runScript(naiveDocs, script);
-            runScript(blockDocs, script);
+        std::vector<Document> naiveDocs = makeReplicas<Document>(n, IntegrateAlgorithm::YataMod);
+        std::vector<BlockDocument> blockDocs =
+            makeReplicas<BlockDocument>(n, IntegrateAlgorithm::YataMod);
+        runScript(naiveDocs, script);
+        runScript(blockDocs, script);
 
-            const std::vector<Op> naiveOps = collectAllOps(naiveDocs);
-            const std::vector<Op> blockOps = collectAllOps(blockDocs);
-            RC_ASSERT(naiveOps == blockOps);
+        const std::vector<Op> naiveOps = collectAllOps(naiveDocs);
+        const std::vector<Op> blockOps = collectAllOps(blockDocs);
+        RC_ASSERT(naiveOps == blockOps);
 
-            const unsigned seed = *rc::gen::arbitrary<unsigned>();
-            const std::string naiveText =
-                deliverShuffled<Document>(naiveOps, IntegrateAlgorithm::YataMod, seed);
-            const std::string blockText =
-                deliverShuffled<BlockDocument>(blockOps, IntegrateAlgorithm::YataMod, seed);
-            RC_ASSERT(naiveText == blockText);
-        });
+        const unsigned seed = *rc::gen::arbitrary<unsigned>();
+        const std::string naiveText =
+            deliverShuffled<Document>(naiveOps, IntegrateAlgorithm::YataMod, seed);
+        const std::string blockText =
+            deliverShuffled<BlockDocument>(blockOps, IntegrateAlgorithm::YataMod, seed);
+        RC_ASSERT(naiveText == blockText);
+    });
 }
 
 // ---- Targeted interleaving-anomaly tests ---------------------------------
@@ -489,8 +478,11 @@ bool isContiguousReversedHelloWorld(const std::string& text) {
 // `isContiguous`. Shared by the Document (multi-algorithm, via GENERATE) and
 // BlockDocument (YataMod-only) test cases below.
 template <typename Doc, typename IsContiguous>
-bool allTrialsContiguous(const std::vector<Op>& allOps, IntegrateAlgorithm algo, int trials,
-                          unsigned rngSeed, IsContiguous isContiguous) {
+bool allTrialsContiguous(const std::vector<Op>& allOps,
+                         IntegrateAlgorithm algo,
+                         int trials,
+                         unsigned rngSeed,
+                         IsContiguous isContiguous) {
     std::mt19937 rng(rngSeed);
     for (int trial = 0; trial < trials; ++trial) {
         std::vector<Op> order = allOps;

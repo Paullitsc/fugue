@@ -30,7 +30,7 @@ struct Block {
     std::optional<Id> originLeft;  // left neighbor of the first char AT INSERTION TIME.
     std::optional<Id> originRight; // right neighbor of the first char AT INSERTION TIME.
     bool deleted = false;          // whole-block tombstone (delete always splits to boundaries
-                                    // first -- see BlockDocument -- so this is never partial).
+                                   // first -- see BlockDocument -- so this is never partial).
 
     Block* left = nullptr;  // current document-order predecessor (nullptr = doc start).
     Block* right = nullptr; // current document-order successor (nullptr = doc end).

@@ -16,11 +16,13 @@ Block& BlockDocument::allocBlock() {
 
 void BlockDocument::indexInsert(Block* b) {
     AgentBlockIndex& vec = blockIndex_[b->id.agent];
-    auto it = std::upper_bound(
-        vec.begin(), vec.end(), b->id.seq,
-        [](std::uint64_t seq, const std::pair<std::uint64_t, Block*>& entry) {
-            return seq < entry.first;
-        });
+    auto it =
+        std::upper_bound(vec.begin(),
+                         vec.end(),
+                         b->id.seq,
+                         [](std::uint64_t seq, const std::pair<std::uint64_t, Block*>& entry) {
+                             return seq < entry.first;
+                         });
     vec.insert(it, {b->id.seq, b});
 }
 
@@ -31,11 +33,13 @@ std::pair<Block*, std::size_t> BlockDocument::findBlockAndOffset(const Id& id) c
             "crdt::BlockDocument: referenced id not found (causal readiness violated)");
     }
     const AgentBlockIndex& vec = it->second;
-    auto ub = std::upper_bound(
-        vec.begin(), vec.end(), id.seq,
-        [](std::uint64_t seq, const std::pair<std::uint64_t, Block*>& entry) {
-            return seq < entry.first;
-        });
+    auto ub =
+        std::upper_bound(vec.begin(),
+                         vec.end(),
+                         id.seq,
+                         [](std::uint64_t seq, const std::pair<std::uint64_t, Block*>& entry) {
+                             return seq < entry.first;
+                         });
     if (ub == vec.begin()) {
         throw std::logic_error(
             "crdt::BlockDocument: referenced id not found (causal readiness violated)");
@@ -231,7 +235,8 @@ std::ptrdiff_t BlockDocument::charPos(const std::optional<Id>& id) const {
         }
         pos += static_cast<std::ptrdiff_t>(b->length());
     }
-    throw std::logic_error("crdt::BlockDocument: referenced id not found (causal readiness violated)");
+    throw std::logic_error(
+        "crdt::BlockDocument: referenced id not found (causal readiness violated)");
 }
 
 // ---- local edits -----------------------------------------------------
@@ -259,7 +264,7 @@ Op BlockDocument::localInsert(std::size_t index, std::string_view text) {
     const std::optional<Id> originRight = landAt ? std::optional<Id>{landAt->id} : std::nullopt;
 
     const bool canExtend = predBlock && predBlock->id.agent == agent_ && !predBlock->deleted &&
-                            predBlock->lastId().seq + 1 == freshId.seq;
+                           predBlock->lastId().seq + 1 == freshId.seq;
 
     Block* touchedBlock;
     std::size_t touchedBlockStart;
@@ -499,8 +504,8 @@ ApplyResult BlockDocument::applyRemote(const Op& op) {
                 if (auto missing = deleteMissingDep(concreteOp))
                     return Deferred{*missing};
                 hint_.block = nullptr;
-                markRangeDeleted(concreteOp.targetStart.agent, concreteOp.targetStart.seq,
-                                  concreteOp.len);
+                markRangeDeleted(
+                    concreteOp.targetStart.agent, concreteOp.targetStart.seq, concreteOp.len);
                 stateVector_[concreteOp.opId.agent] = concreteOp.opId.seq;
             }
             opLog_.push_back(op);

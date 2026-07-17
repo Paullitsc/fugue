@@ -49,8 +49,8 @@ TEST_CASE("block: sequential typing extends one block instead of creating one pe
 
 TEST_CASE("block: typing in the middle does not extend the wrong block", "[block_document]") {
     BlockDocument doc(kA);
-    doc.localInsert(0, "ac");    // one block "ac"
-    doc.localInsert(1, "b");     // insert between -> must split, not extend
+    doc.localInsert(0, "ac"); // one block "ac"
+    doc.localInsert(1, "b");  // insert between -> must split, not extend
     REQUIRE(doc.text() == "abc");
     // "ac" splits into "a" and "c"; "b" is its own block (not agent-contiguous
     // with "a" in DOCUMENT ORDER even though it shares an agent) -- 3 blocks.
