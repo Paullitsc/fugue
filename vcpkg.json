@@ -1,0 +1,12 @@
+{
+  "name": "crdt-edit",
+  "version": "0.1.0",
+  "builtin-baseline": "908da3a305a0a8028d9602ab241b433652b3df69",
+  "dependencies": [
+    "ftxui",
+    "asio",
+    "catch2",
+    "rapidcheck",
+    "benchmark"
+  ]
+}
