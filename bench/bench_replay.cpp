@@ -52,11 +52,13 @@ template <typename Doc> void replayInto(Doc& doc, const std::vector<bench::Trace
 void BM_Replay_Block(benchmark::State& state, const bench::Trace* trace) {
     std::int64_t peakBytes = 0;
     std::size_t finalLen = 0;
+    std::size_t finalBlockCount = 0;
     for (auto _ : state) {
         bench::resetAllocStats();
         crdt::BlockDocument doc(1);
         replayInto(doc, trace->edits);
         peakBytes = bench::allocStats().peak.load(std::memory_order_relaxed);
+        finalBlockCount = doc.blockCount();
         const std::string text = doc.text();
         finalLen = text.size();
         if (text != trace->finalText) {
@@ -66,6 +68,7 @@ void BM_Replay_Block(benchmark::State& state, const bench::Trace* trace) {
     }
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(trace->edits.size()));
     state.counters["peak_bytes"] = static_cast<double>(peakBytes);
+    state.counters["blocks"] = static_cast<double>(finalBlockCount);
     if (finalLen > 0)
         state.counters["bytes_per_char"] =
             static_cast<double>(peakBytes) / static_cast<double>(finalLen);
@@ -74,11 +77,13 @@ void BM_Replay_Block(benchmark::State& state, const bench::Trace* trace) {
 void BM_Replay_Naive(benchmark::State& state, const bench::Trace* trace) {
     std::int64_t peakBytes = 0;
     std::size_t finalLen = 0;
+    std::size_t finalItemCount = 0;
     for (auto _ : state) {
         bench::resetAllocStats();
         crdt::Document doc(1);
         replayInto(doc, trace->edits);
         peakBytes = bench::allocStats().peak.load(std::memory_order_relaxed);
+        finalItemCount = doc.itemCount();
         const std::string text = doc.text();
         finalLen = text.size();
         if (text != trace->finalText) {
@@ -89,6 +94,7 @@ void BM_Replay_Naive(benchmark::State& state, const bench::Trace* trace) {
     }
     state.SetItemsProcessed(state.iterations() * static_cast<std::int64_t>(trace->edits.size()));
     state.counters["peak_bytes"] = static_cast<double>(peakBytes);
+    state.counters["items"] = static_cast<double>(finalItemCount);
     if (finalLen > 0)
         state.counters["bytes_per_char"] =
             static_cast<double>(peakBytes) / static_cast<double>(finalLen);
