@@ -11,6 +11,7 @@ target_link_libraries(editor PRIVATE ftxui::component)
 add_executable(editor_tests
     gap_buffer.cpp
     text_buffer.cpp
+    editor_state.cpp
     gap_buffer_test.cpp
 )
 target_link_libraries(editor_tests PRIVATE Catch2::Catch2WithMain)
