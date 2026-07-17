@@ -4,6 +4,7 @@ include(Catch)
 
 add_executable(unit_tests
     document_test.cpp
+    block_document_test.cpp
     op_buffer_test.cpp
     encode_test.cpp
     crdt_properties.cpp
