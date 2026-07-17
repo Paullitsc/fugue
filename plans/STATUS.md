@@ -12,25 +12,25 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
 - [x] GitHub Actions matrix green (GCC + Clang Linux, AppleClang macOS; Debug+ASan/UBSan, Release)
 - [x] C++23 `std::expected` availability decided (native vs tl::expected)
 
-## Phase 1 — Single-user editor core
-- [ ] Gap buffer with unit tests (insert/delete/move at boundaries)
-- [ ] TextBuffer interface (gap buffer behind it; CRDT swaps in later)
-- [ ] FTXUI editor: render, cursor, viewport scrolling
-- [ ] Key handling: typing, backspace/delete, arrows, home/end, page up/down
-- [ ] File open/save; dirty indicator; status bar
-- [ ] Usable dogfood test: edit this file in the editor
+## Phase 1 — Single-user editor core — DONE (2026-07-17)
+- [x] Gap buffer with unit tests (insert/delete/move at boundaries)
+- [x] TextBuffer interface (gap buffer behind it; CRDT swaps in later)
+- [x] FTXUI editor: render, cursor, viewport scrolling
+- [x] Key handling: typing, backspace/delete, arrows, home/end, page up/down
+- [x] File open/save; dirty indicator; status bar
+- [x] Usable dogfood test: edit this file in the editor
 
-## Phase 2 — CRDT core library
-- [ ] Naive per-char YATA: Id, Item, integrate(), localInsert/localDelete/applyRemote
-- [ ] text(), stateVector(), diffSince()
-- [ ] OpBuffer (causal deferral) with tests
-- [ ] Op binary encode/decode + round-trip tests
-- [ ] RapidCheck property suite: N replicas, random ops, random delivery orders → convergence, idempotence
-- [ ] Interleaving-anomaly targeted test
-- [ ] RGA-variant integrate() behind a switch (talking point)
+## Phase 2 — CRDT core library — Stage A+B DONE (2026-07-17), Stage C/D deferred
+- [x] Naive per-char YATA: Id, Item, integrate(), localInsert/localDelete/applyRemote
+- [x] text(), stateVector(), diffSince()
+- [x] OpBuffer (causal deferral) with tests
+- [x] Op binary encode/decode + round-trip tests
+- [x] RapidCheck property suite: N replicas, random ops, random delivery orders → convergence, idempotence
+- [x] Interleaving-anomaly targeted test
+- [x] RGA-variant integrate() behind a switch (talking point)
 - [ ] Block/run-length compression; naive version kept as differential oracle
 - [ ] Bench harness: automerge-perf trace fetch + replay benchmark (before/after numbers recorded)
-- [ ] Thousands of randomized trials passing, zero divergence, ASan/UBSan green
+- [x] Thousands of randomized trials passing, zero divergence, ASan/UBSan green
 
 ## Phase 3 — Networking & delta sync
 - [ ] docs/WIRE_FORMAT.md written; varint + framing lib with fuzz targets
@@ -102,3 +102,55 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
   **For Phase 1/2 agents:** repo has no commits yet — the working tree is fully set up and
   verified but nothing is committed to git and there's no remote. Decide with the user whether to
   commit before starting further work.
+- 2026-07-17: Phase 1 and Phase 2 built concurrently by two independent subagents, each in an
+  isolated git worktree (no shared files touched — editor/ vs. crdt/+tests/+bench/), then both
+  branches merged into main with zero conflicts. Combined build (all modules together) verified
+  clean from a from-scratch `rm -rf build` under both `debug` and `asan-ubsan` presets: 52/52
+  CTest cases green, zero sanitizer findings. This orchestrating session independently re-ran
+  every build/test claim below rather than trusting the subagent reports verbatim.
+  **Phase 1 (editor/):** gap buffer (`gap_buffer.{h,cpp}`) with byte-exact randomized
+  reference-model tests vs. `std::string`; `TextBuffer` interface + `GapBufferText`; `EditorState`
+  owns cursor/viewport/dirty tracking with a sticky preferred-column for vertical movement;
+  keymap is a data table (`Event -> Action`) dispatched through a `switch`, not an if-chain;
+  atomic file I/O (temp+rename) refusing binary content via NUL-byte check; FTXUI component
+  renders only visible rows per frame and reads terminal size fresh every frame (no resize
+  glitches). Dogfooded by running the actual `editor` binary under a pty against a scratch copy
+  of a real file — correct rendering, clean diff after edit+save. Tests live inside `editor/` as
+  their own `editor_tests` CTest target (not under `tests/`, to avoid a cross-worktree file
+  conflict with Phase 2) — fine as one project convention going forward, or fold into `tests/`
+  later if that bothers anyone. **Known caveat for Phase 3 (CRDT swaps in as the text store):**
+  the seam is `editor/text_buffer.h`'s `TextBuffer` interface (`insert/erase/size/str/line_count/
+  line`) — `EditorState` only ever goes through that interface, never assumes gap-buffer
+  internals, so `CrdtText` should drop in cleanly. `EditorState::lines()`/`cursor_line_col()` are
+  O(n) per call (re-split `str()` every time) — fine at Phase 1 scale, revisit if `CrdtText::str()`
+  turns out expensive.
+  **Phase 2 (crdt/, tests/, bench/):** `crdt/types.h` (Id/Item/StateVector/Op per Shared
+  Contracts, unchanged), `crdt/document.{h,cpp}` (naive `std::vector<Item>` storage, append-only
+  op log for `diffSince`), `integrate()` ported from josephg/reference-crdts with YATA, RGA, and
+  (bonus) Fugue tie-break variants selectable via a ctor switch; `crdt/op_buffer.{h,cpp}` causal
+  deferral with transitive drain; `crdt/encode.{h,cpp}` LEB128-varint binary codec + a libFuzzer
+  decoder target (ran 9.37M execs locally, zero crashes — not wired into default CTest since
+  libFuzzer binaries are standalone, see agent's build notes for the exact invocation). Property
+  suite (`tests/crdt_properties.cpp`, RapidCheck+Catch2): all 5 properties plus the targeted
+  interleaving-anomaly test; **220,000 documented local trials, zero divergence** (100k of those
+  independently re-run by this orchestrating session under asan-ubsan). `crdt/` verified to have
+  zero includes from editor/net/ftxui/asio (pure-library requirement). A real bug was found and
+  fixed *in the test oracle* (not in `integrate()`) during development: the backward/prepend
+  interleaving test initially asserted the wrong expected string; root-caused and left as a
+  documented comment in the test file so it isn't "fixed" back incorrectly.
+  **Implementation notes for Phase 3 (not contract changes — Id/Item/Op shapes are unchanged):**
+  (1) the RGA variant ties concurrent siblings on the item's own `(agent, seq)` id rather than a
+  separate cross-replica Lamport clock (reference-crdts' RGA uses one, but adding that field would
+  break the "highest *contiguous* seq" state-vector invariant); still a valid convergent ordering,
+  just without "newer insert sorts closer to parent" recency — documented at `integrateRga()` in
+  `crdt/document.cpp`. (2) `localDelete(index, len)` can only return one `Op` per the frozen API,
+  but a single call spanning multiple origin agents deletes/logs every run in range — callers
+  needing full fidelity should read back via `diffSince()`, not assume one `Op` = one call.
+  `OpBuffer::apply(Op)` is the net/ integration point; `Document`/`OpBuffer` do their own no
+  synchronization — Phase 3 owns threading.
+  **Deferred:** Stage C (block/run-length compression) and Stage D (automerge-perf bench harness)
+  were explicitly not attempted this round — real, non-trivial work (~1-2 more weeks per the
+  original estimate) deliberately left for a focused follow-up rather than rushed alongside Stage
+  A/B. `bench/bench_stub.cpp` currently runs one real (not placeholder) micro-benchmark showing
+  the expected naive O(N²) sequential-insert cost — useful context for Stage C's "before" story,
+  not the Stage D deliverable itself.
