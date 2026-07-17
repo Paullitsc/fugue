@@ -10,6 +10,7 @@ target_link_libraries(editor PRIVATE ftxui::component)
 # executable inside editor/ rather than adding a target under tests/.
 add_executable(editor_tests
     gap_buffer.cpp
+    text_buffer.cpp
     gap_buffer_test.cpp
 )
 target_link_libraries(editor_tests PRIVATE Catch2::Catch2WithMain)
