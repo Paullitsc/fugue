@@ -1,5 +1,9 @@
 add_library(crdt STATIC
-    crdt.cpp
+    types.cpp
+    document.cpp
+    op_buffer.cpp
+    encode.cpp
 )
 
 target_include_directories(crdt PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_features(crdt PUBLIC cxx_std_23)
