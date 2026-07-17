@@ -1,31 +1,33 @@
-#include <ftxui/component/component.hpp>
+#include "editor_component.h"
+#include "editor_state.h"
+#include "file_io.h"
+#include "text_buffer.h"
+
 #include <ftxui/component/screen_interactive.hpp>
-#include <ftxui/dom/elements.hpp>
+#include <memory>
+#include <string>
 
-// Hello-world FTXUI window (Phase 0.3). The real editor (gap buffer, key
-// handling, file I/O) is built out in Phase 1 — see plans/phase-1-editor.md.
-int main() {
-    using namespace ftxui;
+// Phase 1 editor entry point — see plans/phase-1-editor.md. Opens the file
+// named on argv[1] (or starts an untitled empty buffer if none is given),
+// runs the FTXUI event loop, and exits when the user quits (Ctrl-Q).
+int main(int argc, char** argv) {
+    const std::string filename = argc > 1 ? argv[1] : "untitled.txt";
 
-    auto screen = ScreenInteractive::Fullscreen();
+    const editor::LoadResult loaded = editor::load_file(filename);
 
-    auto renderer = Renderer([] {
-        return vbox({
-                   text("crdt-edit") | bold | center,
-                   separator(),
-                   text("Phase 0 hello-world — press 'q' to quit") | center,
-               }) |
-               border | center;
-    });
+    auto text_buffer = loaded.refused_binary
+                           ? std::make_unique<editor::GapBufferText>()
+                           : std::make_unique<editor::GapBufferText>(loaded.content);
 
-    auto component = CatchEvent(renderer, [&](Event event) {
-        if (event == Event::Character('q')) {
-            screen.ExitLoopClosure()();
-            return true;
-        }
-        return false;
-    });
+    editor::EditorState state(std::move(text_buffer), filename);
+    if (loaded.refused_binary) {
+        state.set_status_message("Refused to open binary file (contains NUL byte): " + filename);
+    } else if (!loaded.existed) {
+        state.set_status_message("New file: " + filename);
+    }
 
-    screen.Loop(component);
+    auto screen = ftxui::ScreenInteractive::Fullscreen();
+    auto app = editor::make_editor_component(std::move(state), screen);
+    screen.Loop(app);
     return 0;
 }
