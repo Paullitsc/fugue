@@ -7,6 +7,7 @@ add_library(net_proto STATIC
     echo.cpp
     protocol.cpp
     framing.cpp
+    relay_server.cpp
 )
 
 target_include_directories(net_proto PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -15,6 +16,9 @@ target_compile_definitions(net_proto PUBLIC ASIO_NO_DEPRECATED)
 
 add_executable(echo_main echo_main.cpp)
 target_link_libraries(echo_main PRIVATE net_proto)
+
+add_executable(relay_server_main relay_server_main.cpp)
+target_link_libraries(relay_server_main PRIVATE net_proto)
 
 # net/'s own Catch2 test executable, alongside net_proto rather than under
 # tests/ -- consistent with editor/'s convention (editor_tests) and, unlike
