@@ -1,7 +1,6 @@
 find_package(asio CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 find_package(Catch2 CONFIG REQUIRED)
-find_package(ftxui CONFIG REQUIRED)
 include(Catch)
 
 add_library(net_proto STATIC
@@ -13,7 +12,7 @@ add_library(net_proto STATIC
 )
 
 target_include_directories(net_proto PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(net_proto PUBLIC asio::asio Threads::Threads crdt ftxui::component)
+target_link_libraries(net_proto PUBLIC asio::asio Threads::Threads crdt)
 target_compile_definitions(net_proto PUBLIC ASIO_NO_DEPRECATED)
 
 add_executable(echo_main echo_main.cpp)

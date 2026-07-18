@@ -13,7 +13,6 @@
 #include <asio/use_awaitable.hpp>
 #include <asio/write.hpp>
 #include <cstdio>
-#include <ftxui/component/event.hpp>
 #include <random>
 
 using asio::awaitable;
@@ -51,8 +50,8 @@ struct Client::Connection {
     asio::experimental::concurrent_channel<void(std::error_code, std::vector<std::byte>)> outbox;
 };
 
-Client::Client(ftxui::ScreenInteractive& screen, crdt::AgentId agentId, Callbacks callbacks)
-    : screen_(screen), agentId_(agentId), callbacks_(std::move(callbacks)) {}
+Client::Client(UiPoster postToUi, crdt::AgentId agentId, Callbacks callbacks)
+    : postToUi_(std::move(postToUi)), agentId_(agentId), callbacks_(std::move(callbacks)) {}
 
 Client::~Client() {
     stop();
@@ -84,18 +83,9 @@ void Client::stop() {
         ioThread_.join();
 }
 
-void Client::postToUi(std::function<void()> fn) {
-    screen_.Post(std::move(fn));
-    // Forces a redraw pass -- mirroring FTXUI's own convention for
-    // background-thread-driven UI updates (see its "clock" example): Post
-    // alone queues the closure, but the render loop only wakes for new
-    // input/tasks/events, so an explicit Custom event nudges it.
-    screen_.PostEvent(ftxui::Event::Custom);
-}
-
 void Client::setState(ConnState newState, std::string detail) {
     state_.store(newState, std::memory_order_relaxed);
-    postToUi([this, newState, detail = std::move(detail)]() mutable {
+    postToUi_([this, newState, detail = std::move(detail)]() mutable {
         if (callbacks_.onStateChange)
             callbacks_.onStateChange(newState, std::move(detail));
     });
@@ -208,7 +198,7 @@ awaitable<void> Client::runOneConnection(tcp::socket socket) {
         // Client always initiates sync: send our own state vector first.
         // Needs Document, which only the UI thread may touch -- hop over,
         // get the answer, hop back (enqueueFrame does the hop-back).
-        postToUi([this] {
+        postToUi_([this] {
             crdt::StateVector sv = callbacks_.onNeedStateVector ? callbacks_.onNeedStateVector()
                                                                  : crdt::StateVector{};
             enqueueFrame(TopType::Sync, encodeSync(SyncMessage{SyncStep1{.stateVector = sv}}));
@@ -231,7 +221,7 @@ awaitable<void> Client::runOneConnection(tcp::socket socket) {
                 // that it doesn't (this is how offline local edits reach
                 // the server). Needs Document -> UI-thread round trip.
                 crdt::StateVector serverSv = s1->stateVector;
-                postToUi([this, serverSv] {
+                postToUi_([this, serverSv] {
                     std::vector<crdt::Op> diff =
                         callbacks_.onNeedDiff ? callbacks_.onNeedDiff(serverSv) : std::vector<crdt::Op>{};
                     enqueueFrame(TopType::Sync, encodeSync(SyncMessage{SyncStep2{.ops = diff}}));
@@ -240,7 +230,7 @@ awaitable<void> Client::runOneConnection(tcp::socket socket) {
             } else if (auto* s2 = std::get_if<SyncStep2>(sync)) {
                 if (!s2->ops.empty()) {
                     std::vector<crdt::Op> ops = s2->ops;
-                    postToUi([this, ops = std::move(ops)] {
+                    postToUi_([this, ops = std::move(ops)] {
                         if (callbacks_.onRemoteOps)
                             callbacks_.onRemoteOps(ops);
                     });
@@ -248,7 +238,7 @@ awaitable<void> Client::runOneConnection(tcp::socket socket) {
             } else if (auto* upd = std::get_if<Update>(sync)) {
                 if (!upd->ops.empty()) {
                     std::vector<crdt::Op> ops = upd->ops;
-                    postToUi([this, ops = std::move(ops)] {
+                    postToUi_([this, ops = std::move(ops)] {
                         if (callbacks_.onRemoteOps)
                             callbacks_.onRemoteOps(ops);
                     });

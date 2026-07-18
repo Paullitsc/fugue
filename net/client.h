@@ -6,20 +6,25 @@
 //
 // Threading model (mirrors the server's strand discipline, adapted for a
 // single connection): Client owns a background thread running its own
-// asio::io_context ("the io thread"). The editor/FTXUI code lives on a
-// separate thread ("the UI thread", ftxui::ScreenInteractive's Loop()).
-// crdt::Document/OpBuffer live on the UI thread and must NEVER be touched
-// from the io thread -- so Client's design is strictly message-passing:
-//   * Inbound (io thread -> UI thread): every callback in `Callbacks` is
-//     invoked via `screen.Post(...)`, which FTXUI guarantees is safe to
-//     call from any thread (this is the same mechanism FTXUI's own
-//     "clock" example uses to update a UI from a background thread).
+// asio::io_context ("the io thread"). The editor code that owns
+// crdt::Document/OpBuffer lives on a separate thread ("the UI thread") --
+// Document must NEVER be touched from the io thread, so Client's design is
+// strictly message-passing:
+//   * Inbound (io thread -> UI thread): every callback in `Callbacks`, and
+//     every state change, is delivered by calling the `postToUi` function
+//     supplied at construction. In the real editor this is
+//     `ftxui::ScreenInteractive::Post` (+ `PostEvent(Event::Custom)` to
+//     force a redraw) -- see editor/network_bridge.cpp. Deliberately NOT
+//     hardcoded to FTXUI here: net/ has no UI-framework dependency, and
+//     tests (net/loopback_test.cpp, net/partition_test.cpp) supply a tiny
+//     manually-drained queue instead, so they can exercise the real
+//     Client/RelayServer over real sockets without a running FTXUI loop.
 //   * Outbound (UI thread -> io thread): every public send*/ method here
 //     internally does `asio::post(ioCtx_, ...)` before touching any
 //     socket/channel state, regardless of which thread calls it.
 // There is no shared mutable state read directly across the two threads;
-// everything is handed off as a value through one of the two Post
-// mechanisms above.
+// everything is handed off as a value through one of the two mechanisms
+// above.
 
 #include "protocol.h"
 
@@ -28,7 +33,6 @@
 #include <asio/ip/tcp.hpp>
 #include <atomic>
 #include <cstdint>
-#include <ftxui/component/screen_interactive.hpp>
 #include <functional>
 #include <memory>
 #include <string>
@@ -65,11 +69,16 @@ public:
         std::function<void(ConnState, std::string)> onStateChange;
     };
 
-    // `screen` must outlive this Client (Client posts callbacks through
-    // it); `agentId` is fixed for this Client's whole lifetime, chosen by
-    // the caller BEFORE construction (see protocol.h's Hello doc comment
-    // for why -- Document's agent id must exist before any network I/O).
-    Client(ftxui::ScreenInteractive& screen, crdt::AgentId agentId, Callbacks callbacks);
+    // Safe to call from any thread; must eventually invoke the given
+    // closure on whatever thread owns Document (the "UI thread"). See the
+    // file-level comment above for what the real editor and tests each
+    // supply here.
+    using UiPoster = std::function<void(std::function<void()>)>;
+
+    // `agentId` is fixed for this Client's whole lifetime, chosen by the
+    // caller BEFORE construction (see protocol.h's Hello doc comment for
+    // why -- Document's agent id must exist before any network I/O).
+    Client(UiPoster postToUi, crdt::AgentId agentId, Callbacks callbacks);
     ~Client();
 
     Client(const Client&) = delete;
@@ -110,10 +119,9 @@ private:
     asio::awaitable<void> writerLoop(std::shared_ptr<Connection> conn);
 
     void setState(ConnState state, std::string detail);
-    void postToUi(std::function<void()> fn);
     void enqueueFrame(TopType type, std::vector<std::byte> topBody);
 
-    ftxui::ScreenInteractive& screen_;
+    UiPoster postToUi_;
     crdt::AgentId agentId_;
     Callbacks callbacks_;
 
