@@ -1,5 +1,7 @@
 find_package(asio CONFIG REQUIRED)
 find_package(Threads REQUIRED)
+find_package(Catch2 CONFIG REQUIRED)
+include(Catch)
 
 add_library(net_proto STATIC
     echo.cpp
@@ -13,3 +15,14 @@ target_compile_definitions(net_proto PUBLIC ASIO_NO_DEPRECATED)
 
 add_executable(echo_main echo_main.cpp)
 target_link_libraries(echo_main PRIVATE net_proto)
+
+# net/'s own Catch2 test executable, alongside net_proto rather than under
+# tests/ -- consistent with editor/'s convention (editor_tests) and, unlike
+# Phase 1/2, there's no cross-worktree concurrency concern to avoid this
+# phase, but colocating networking-flavored tests (real sockets, coroutines)
+# with net/ keeps them next to the code they exercise.
+add_executable(net_tests
+    protocol_test.cpp
+)
+target_link_libraries(net_tests PRIVATE Catch2::Catch2WithMain net_proto)
+catch_discover_tests(net_tests)
