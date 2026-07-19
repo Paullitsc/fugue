@@ -28,6 +28,7 @@ target_link_libraries(relay_server_main PRIVATE net_proto)
 # with net/ keeps them next to the code they exercise.
 add_executable(net_tests
     protocol_test.cpp
+    framing_test.cpp
     loopback_test.cpp
     partition_test.cpp
 )
@@ -38,3 +39,14 @@ target_link_libraries(net_tests PRIVATE Catch2::Catch2WithMain net_proto)
 # generous ceiling so a genuinely hung run fails instead of blocking CI
 # forever.
 catch_discover_tests(net_tests PROPERTIES TIMEOUT 120)
+
+# Phase 3 extension of Phase 2's libFuzzer decoder target: whole-frame /
+# message parsing in net/protocol.h. See net/fuzz_frame.cpp for build/run
+# instructions; CRDT_BUILD_FUZZERS is declared once in the top-level
+# CMakeLists.txt (shared with tests/fuzz_decode.cpp).
+if(CRDT_BUILD_FUZZERS)
+    add_executable(fuzz_frame fuzz_frame.cpp)
+    target_link_libraries(fuzz_frame PRIVATE net_proto)
+    target_compile_options(fuzz_frame PRIVATE -fsanitize=fuzzer,address)
+    target_link_options(fuzz_frame PRIVATE -fsanitize=fuzzer,address)
+endif()
