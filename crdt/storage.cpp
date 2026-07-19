@@ -60,7 +60,6 @@ constexpr std::uintmax_t kMinOplogBeforeFirstSnapshot = 256;
 LoadResult load(const std::filesystem::path& basePath, AgentId agent) {
     std::vector<std::string> warnings;
 
-    AgentId resolvedAgent = agent;
     std::vector<Item> items;
     StateVector stateVector;
 
@@ -76,14 +75,16 @@ LoadResult load(const std::filesystem::path& basePath, AgentId agent) {
                 warnings.push_back("snapshot is corrupt (" + std::string(toString(snap.error())) +
                                    ", " + snapPath.string() + "); starting from an empty document");
             } else {
-                resolvedAgent = snap->agent;
+                // snap->agent is intentionally NOT used here -- see load()'s
+                // doc comment in storage.h for why the caller-provided
+                // `agent` always wins for future-edit identity.
                 items = std::move(snap->items);
                 stateVector = std::move(snap->stateVector);
             }
         }
     }
 
-    Document doc = Document::fromSnapshot(resolvedAgent, std::move(items), std::move(stateVector));
+    Document doc = Document::fromSnapshot(agent, std::move(items), std::move(stateVector));
 
     std::size_t opsReplayed = 0;
     const std::filesystem::path oplogFilePath = oplogPathFor(basePath);

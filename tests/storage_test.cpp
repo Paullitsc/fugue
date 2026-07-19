@@ -67,6 +67,38 @@ TEST_CASE("storage::load on a fresh base path returns an empty document", "[stor
     CHECK(result.warnings.empty());
 }
 
+TEST_CASE("storage::load always uses the CALLER's agent, never the snapshot's own", "[storage]") {
+    // Regression test for a real bug caught during development: an earlier
+    // version let the snapshot's own stored agent id win, which would let
+    // two independent processes loading the same on-disk snapshot both
+    // resume as the SAME agent id (this project mints a fresh random one
+    // per process launch -- see docs/WIRE_FORMAT.md) and mint colliding
+    // ids the moment either one edits. See storage.h's load() doc comment.
+    TempBase tmp;
+    {
+        Document original(100); // written by agent 100...
+        storage::Writer writer(tmp.base(), original);
+        const StateVector before = original.stateVector();
+        original.localInsert(0, "hi");
+        writer.append(original.diffSince(before));
+        writer.compact(); // ...and captured into a snapshot under agent 100.
+    }
+
+    // ...but THIS session resumes as a different agent (200, simulating a
+    // fresh random id from a new process launch).
+    storage::LoadResult result = storage::load(tmp.base(), /*agent=*/200);
+    CHECK(result.document.agent() == 200);
+    CHECK(result.document.text() == "hi"); // content is unaffected either way.
+
+    // The restored replica's NEXT local edit must be authored as agent
+    // 200, not silently reuse agent 100's id space.
+    const StateVector before = result.document.stateVector();
+    result.document.localInsert(result.document.text().size(), "!");
+    const std::vector<Op> newOps = result.document.diffSince(before);
+    REQUIRE(newOps.size() == 1);
+    CHECK(std::get<InsertOp>(newOps.front()).id.agent == 200);
+}
+
 TEST_CASE("storage: Writer::flush persists ops, load() replays them", "[storage]") {
     TempBase tmp;
     Document doc(7);

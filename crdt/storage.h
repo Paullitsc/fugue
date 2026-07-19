@@ -68,22 +68,34 @@ struct LoadResult {
 };
 
 // Loads `<basePath>.snapshot` + `<basePath>.oplog`, in that order, into a
-// fresh Document(agent). Neither file existing is not an error -- a normal
-// empty Document is returned (this is what "new document" looks like on
+// Document that will use `agent` for any NEW local edits made THIS
+// session. Neither file existing is not an error -- a normal empty
+// Document(agent) is returned (this is what "new document" looks like on
 // disk: nothing yet). A corrupt/undecodable snapshot is treated as if it
-// were absent (an empty base to replay the oplog on top of, best-effort --
-// see the warnings on the "unknown agent id" note below) rather than
-// aborting. A truncated/corrupt TAIL of the oplog (e.g. a torn write from a
-// crash mid-append) stops replay at the first byte offset that doesn't
-// parse and keeps everything successfully parsed before it -- "keep what
-// parses, warn, continue," never "refuse to open."
+// were absent (an empty base to replay the oplog on top of, best-effort)
+// rather than aborting. A truncated/corrupt TAIL of the oplog (e.g. a torn
+// write from a crash mid-append) stops replay at the first byte offset
+// that doesn't parse and keeps everything successfully parsed before it --
+// "keep what parses, warn, continue," never "refuse to open."
 //
-// `agent` is used only if there is no snapshot to source one from (a fresh
-// document with nothing persisted yet); if a snapshot IS present, its own
-// stored agent id wins (a persisted document's identity does not change
-// just because the caller happened to pass a different one -- e.g. after
-// this project's random-agent-id-per-process-launch scheme picks a new id
-// on a later run than the one that originally created the file).
+// `agent` is used UNCONDITIONALLY for the returned Document's future-edit
+// identity -- the snapshot's own stored `Snapshot::agent` field (whichever
+// replica happened to WRITE the snapshot) is deliberately NOT used to
+// override it, even when a snapshot is present. This matters more than it
+// might look: this project generates a fresh random agent id every
+// process launch (see docs/WIRE_FORMAT.md's "Agent id assignment"), so if
+// `load()` instead resurrected the id baked into an old snapshot, two
+// independent processes loading the SAME on-disk snapshot (e.g. two
+// `editor --offline` instances opened on the same doc from different
+// terminals, never touching a server, so there is no collision-detecting
+// third party in the loop) would both resume as the identical agent id
+// and mint colliding (agent, seq) pairs the moment either one edits --
+// exactly the risk client-chosen ids are supposed to make "astronomically
+// unlikely," undermined by construction if resuming ever reused an old
+// id. Every character already recorded in the snapshot keeps its OWN
+// original authorship via each Item's own `id.agent` regardless of this
+// choice -- nothing about history is lost, only "which id do MY future
+// edits use" is decided by the caller, fresh, every time.
 [[nodiscard]] LoadResult load(const std::filesystem::path& basePath, AgentId agent);
 
 // Buffered incremental writer bound to one Document for its lifetime.
