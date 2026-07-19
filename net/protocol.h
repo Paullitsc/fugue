@@ -9,6 +9,7 @@
 // docs/WIRE_FORMAT.md is the authoritative reference for every layout below
 // -- keep the two in sync if either changes.
 
+#include "awareness.h"
 #include "encode.h"
 #include "types.h"
 
@@ -29,7 +30,7 @@ namespace net {
 // topType byte plus body (i.e. everything after the 4-byte length prefix).
 enum class TopType : std::uint8_t {
     Sync = 0,
-    Awareness = 1, // reserved for Phase 4 -- unimplemented, see RawReserved.
+    Awareness = 1, // Phase 4 presence -- see net/awareness.h; body is an AwarenessMessage.
     Control = 2,
     Suggestion = 3, // reserved for Phase 5 -- unimplemented, see RawReserved.
 };
@@ -85,6 +86,13 @@ struct Hello {
 struct Welcome {
     crdt::AgentId agentId = 0; // echoes Hello::agentId back.
     std::string roomInfo;      // free-form, e.g. "2 members".
+    // Phase 4: the presence color this client should use for its own
+    // cursor -- assigned by the server, round-robin over an 8-color
+    // palette (colorIndex % 8; editor/palette.h owns the actual color
+    // values, kept out of net/ since color is a rendering concern) by
+    // position in RelayServer::Room::members at join time. See
+    // docs/WIRE_FORMAT.md.
+    std::uint8_t colorIndex = 0;
 
     friend bool operator==(const Welcome&, const Welcome&) = default;
 };
@@ -135,11 +143,13 @@ decodeSync(std::span<const std::byte> syncBody);
 // ---- Whole-frame body dispatch (pure; shared by the coroutine reader and
 // the fuzzer) -------------------------------------------------------------
 
-// Awareness/Suggestion bodies are intentionally left as raw, unparsed bytes
-// -- Phase 4/5 will give them real message shapes. Today the type bytes are
-// reserved but inert: we accept and ignore frames of these types rather
-// than rejecting them, so a future peer that starts sending them doesn't
-// immediately get disconnected by an older build.
+// Suggestion bodies are intentionally left as raw, unparsed bytes -- Phase 5
+// will give them a real message shape. The type byte is reserved but
+// inert: we accept and ignore frames of this type rather than rejecting
+// them, so a future peer that starts sending them doesn't immediately get
+// disconnected by an older build. (Phase 4 gave Awareness a real shape --
+// see net/awareness.h's AwarenessMessage, its own alternative in FrameBody
+// below -- so it no longer falls into this bucket.)
 struct RawReserved {
     TopType type{};
     std::vector<std::byte> body;
@@ -147,7 +157,7 @@ struct RawReserved {
     friend bool operator==(const RawReserved&, const RawReserved&) = default;
 };
 
-using FrameBody = std::variant<SyncMessage, ControlMessage, RawReserved>;
+using FrameBody = std::variant<SyncMessage, ControlMessage, AwarenessMessage, RawReserved>;
 
 // Parses everything AFTER the 4-byte length prefix, i.e. `bytes[0]` is the
 // topType byte. This is the fuzz entry point (net/fuzz_frame.cpp) and the

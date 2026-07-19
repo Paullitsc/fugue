@@ -53,13 +53,26 @@ getOptionalId(std::span<const std::byte>& in);
 [[nodiscard]] std::expected<StateVector, DecodeError>
 decodeStateVector(std::span<const std::byte> bytes);
 
-// Full-document snapshot: agent id + the item list, verbatim. This is a
-// from-scratch load/save format (feeds Phase 4 persistence) and a
-// convenient round-trip/fuzz target -- it is not a substitute for
-// diffSince()-based delta sync.
+// Full-document snapshot: agent id + the item list + the state vector,
+// verbatim. This is a from-scratch load/save format (feeds Phase 4
+// persistence, see crdt/storage.h) and a convenient round-trip/fuzz target
+// -- it is not a substitute for diffSince()-based delta sync.
+//
+// `stateVector` is NOT derivable from `items` alone and so must be stored
+// explicitly: a DeleteOp consumes a seq from the DELETING replica's own
+// clock (DeleteOp::opId) without creating any new Item bearing that id --
+// if agent A deletes a character agent B originally inserted, A's clock
+// advances but no Item in `items` records that fact. Recomputing a state
+// vector purely from the max seq seen per agent across `items`' own ids
+// would therefore silently UNDER-report exactly the agents who have ever
+// deleted someone else's (or their own already-superseded) characters,
+// corrupting causal-readiness checks (isCovered/nextExpectedSeq) after a
+// restore. Persisting the real StateVector alongside the item list is the
+// fix.
 struct Snapshot {
     AgentId agent{};
     std::vector<Item> items;
+    StateVector stateVector;
 
     friend bool operator==(const Snapshot&, const Snapshot&) = default;
 };

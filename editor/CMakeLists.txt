@@ -15,6 +15,7 @@ add_library(editor_core STATIC
     editor_state.cpp
     file_io.cpp
     keymap.cpp
+    palette.cpp
     editor_component.cpp
     network_bridge.cpp
 )
@@ -34,6 +35,7 @@ add_executable(editor_tests
     integration_test.cpp
     cursor_adjust_test.cpp
     crdt_text_test.cpp
+    palette_test.cpp
 )
 target_link_libraries(editor_tests PRIVATE Catch2::Catch2WithMain editor_core)
 catch_discover_tests(editor_tests)

@@ -6,6 +6,7 @@ include(Catch)
 add_library(net_proto STATIC
     echo.cpp
     protocol.cpp
+    awareness.cpp
     framing.cpp
     relay_server.cpp
     client.cpp
@@ -28,9 +29,12 @@ target_link_libraries(relay_server_main PRIVATE net_proto)
 # with net/ keeps them next to the code they exercise.
 add_executable(net_tests
     protocol_test.cpp
+    awareness_test.cpp
+    awareness_relay_test.cpp
     framing_test.cpp
     loopback_test.cpp
     partition_test.cpp
+    persistence_integration_test.cpp
 )
 target_link_libraries(net_tests PRIVATE Catch2::Catch2WithMain net_proto)
 # Loopback/partition tests spin up real threads + real localhost sockets and

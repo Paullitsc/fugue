@@ -39,6 +39,8 @@ CrdtText::CrdtText(crdt::AgentId agent, std::string_view initial) : doc_(agent),
     }
 }
 
+CrdtText::CrdtText(crdt::Document loadedDocument) : doc_(std::move(loadedDocument)), buf_(doc_) {}
+
 void CrdtText::recordOpsSince(const crdt::StateVector& before) {
     std::vector<crdt::Op> newOps = doc_.diffSince(before);
     pendingLocalOps_.insert(pendingLocalOps_.end(),

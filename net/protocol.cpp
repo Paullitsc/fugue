@@ -111,6 +111,7 @@ std::vector<std::byte> encodeControl(const ControlMessage& msg) {
                 out.push_back(static_cast<std::byte>(ControlType::Welcome));
                 crdt::putVarint(out, concrete.agentId);
                 crdt::putBytes(out, concrete.roomInfo);
+                out.push_back(static_cast<std::byte>(concrete.colorIndex));
             } else {
                 static_assert(std::is_same_v<T, Reject>);
                 out.push_back(static_cast<std::byte>(ControlType::Reject));
@@ -157,9 +158,14 @@ std::expected<ControlMessage, ProtocolError> decodeControl(std::span<const std::
         auto roomInfo = crdt::getBytes(in);
         if (!roomInfo)
             return std::unexpected(fromDecodeErrorImpl(roomInfo.error()));
+        if (in.empty())
+            return std::unexpected(ProtocolError::UnexpectedEof);
+        const auto colorIndex = static_cast<std::uint8_t>(in.front());
+        in = in.subspan(1);
         if (!in.empty())
             return std::unexpected(ProtocolError::TrailingBytes);
-        return ControlMessage{Welcome{.agentId = *agentId, .roomInfo = std::move(*roomInfo)}};
+        return ControlMessage{Welcome{
+            .agentId = *agentId, .roomInfo = std::move(*roomInfo), .colorIndex = colorIndex}};
     }
     if (tag == static_cast<std::uint8_t>(ControlType::Reject)) {
         auto reason = crdt::getBytes(in);
@@ -250,7 +256,12 @@ std::expected<FrameBody, ProtocolError> decodeFrameContents(std::span<const std:
             return std::unexpected(msg.error());
         return FrameBody{std::move(*msg)};
     }
-    case static_cast<std::uint8_t>(TopType::Awareness):
+    case static_cast<std::uint8_t>(TopType::Awareness): {
+        auto msg = decodeAwareness(body);
+        if (!msg)
+            return std::unexpected(fromDecodeErrorImpl(msg.error()));
+        return FrameBody{std::move(*msg)};
+    }
     case static_cast<std::uint8_t>(TopType::Suggestion):
         return FrameBody{RawReserved{
             .type = static_cast<TopType>(rawType),

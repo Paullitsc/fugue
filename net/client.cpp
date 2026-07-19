@@ -99,6 +99,9 @@ void Client::stop() {
         }
         if (backoffTimer_)
             backoffTimer_->cancel();
+        awarenessHeartbeatTimer_.cancel();
+        if (awarenessCoalesceTimer_)
+            awarenessCoalesceTimer_->cancel();
     });
 
     if (ioThread_.joinable())
@@ -132,9 +135,67 @@ void Client::sendOp(crdt::Op op) {
     enqueueFrame(TopType::Sync, encodeSync(SyncMessage{Update{.ops = std::move(ops)}}));
 }
 
+void Client::sendAwareness(AwarenessState state) {
+    asio::post(ioCtx_, [this, state = std::move(state)]() mutable {
+        localAwarenessState_ = std::move(state);
+        maybeSendAwarenessNow();
+    });
+}
+
+void Client::maybeSendAwarenessNow() {
+    const auto now = std::chrono::steady_clock::now();
+    if (lastAwarenessSendAt_ && now - *lastAwarenessSendAt_ < kAwarenessMinSendInterval) {
+        if (!awarenessCoalesceTimer_)
+            awarenessCoalesceTimer_.emplace(ioCtx_);
+        // expires_at on an already-armed timer cancels whatever wait was
+        // already pending (invoking its handler with operation_aborted,
+        // handled below by the early `if (ec) return`) and schedules this
+        // one instead -- so a burst of calls within one interval only ever
+        // has ONE live timer, re-targeted each time, never a queue of them.
+        awarenessCoalesceTimer_->expires_at(*lastAwarenessSendAt_ + kAwarenessMinSendInterval);
+        awarenessCoalesceTimer_->async_wait([this](const std::error_code& ec) {
+            if (ec)
+                return; // superseded by a newer call, or stop().
+            flushAwarenessNow();
+        });
+        return;
+    }
+    flushAwarenessNow();
+}
+
+void Client::flushAwarenessNow() {
+    if (!localAwarenessState_)
+        return;
+    lastAwarenessSendAt_ = std::chrono::steady_clock::now();
+    ++awarenessClock_;
+    AwarenessMessage msg{.entries = {AwarenessEntry{.clientId = agentId_,
+                                                    .clock = awarenessClock_,
+                                                    .state = localAwarenessState_}}};
+    enqueueFrame(TopType::Awareness, encodeAwareness(msg));
+}
+
+void Client::armAwarenessHeartbeat() {
+    awarenessHeartbeatTimer_.expires_after(kAwarenessHeartbeatInterval);
+    awarenessHeartbeatTimer_.async_wait([this](const std::error_code& ec) {
+        if (ec)
+            return; // cancelled -- stop().
+        maybeSendAwarenessNow();
+        armAwarenessHeartbeat();
+    });
+}
+
 awaitable<void> Client::connectionLoop() {
     std::mt19937 rng(std::random_device{}());
     double backoffSeconds = kInitialBackoffSeconds;
+
+    // Started once here (already running on the io thread) rather than in
+    // start() itself (which may be called from the UI thread) -- keeps
+    // every touch of awarenessHeartbeatTimer_ on the io thread, same
+    // discipline as every other timer this class owns. Runs for the whole
+    // Client lifetime, independent of connect/disconnect/backoff state
+    // (enqueueFrame's own "not connected right now" no-op makes sending
+    // while offline harmless, same as sendOp).
+    armAwarenessHeartbeat();
 
     while (started_) {
         setState(ConnState::Connecting, host_ + ":" + std::to_string(port_));
@@ -228,6 +289,15 @@ awaitable<void> Client::runOneConnection(tcp::socket socket) {
             currentConnection_.reset();
             co_return;
         }
+        const Welcome& welcome = std::get<Welcome>(*control);
+        {
+            const std::uint8_t colorIndex = welcome.colorIndex;
+            std::string roomInfo = welcome.roomInfo;
+            postToUi_([this, colorIndex, roomInfo = std::move(roomInfo)]() mutable {
+                if (callbacks_.onWelcome)
+                    callbacks_.onWelcome(colorIndex, std::move(roomInfo));
+            });
+        }
 
         co_spawn(ioCtx_, writerLoop(conn), asio::detached);
         setState(ConnState::Syncing, "handshake ok, syncing...");
@@ -250,9 +320,18 @@ awaitable<void> Client::runOneConnection(tcp::socket socket) {
                              std::string(toString(frame.error())).c_str());
                 break;
             }
+            if (auto* awareness = std::get_if<AwarenessMessage>(&*frame)) {
+                std::vector<AwarenessEntry> entries = awareness->entries;
+                postToUi_([this, entries = std::move(entries)] {
+                    if (callbacks_.onAwareness)
+                        callbacks_.onAwareness(entries);
+                });
+                continue;
+            }
+
             auto* sync = std::get_if<SyncMessage>(&*frame);
             if (!sync)
-                continue; // Control resend / RawReserved (Awareness, Suggestion) -- ignored.
+                continue; // Control resend / RawReserved (Suggestion) -- ignored.
 
             if (auto* s1 = std::get_if<SyncStep1>(sync)) {
                 // The server's own SyncStep1 -- reply with what WE have

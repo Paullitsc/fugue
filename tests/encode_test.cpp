@@ -192,10 +192,26 @@ TEST_CASE("Snapshot round-trips a small document", "[encode]") {
              .originRight = std::nullopt,
              .deleted = true},
     };
+    // Deliberately includes an entry (agent 9) that authored no Item in
+    // `items` at all -- e.g. a replica that only ever deleted someone
+    // else's characters -- exactly the case that makes `stateVector` non-
+    // derivable from `items` alone (see the field's doc comment in
+    // encode.h).
+    snap.stateVector = {{5, 1}, {9, 3}};
     auto bytes = encodeSnapshot(snap);
     auto decoded = decodeSnapshot(bytes);
     REQUIRE(decoded.has_value());
     REQUIRE(*decoded == snap);
+}
+
+TEST_CASE("Snapshot round-trips an empty state vector", "[encode]") {
+    Snapshot snap;
+    snap.agent = 1;
+    auto bytes = encodeSnapshot(snap);
+    auto decoded = decodeSnapshot(bytes);
+    REQUIRE(decoded.has_value());
+    REQUIRE(*decoded == snap);
+    REQUIRE(decoded->stateVector.empty());
 }
 
 TEST_CASE("decodeSnapshot rejects a hostile huge item count", "[encode]") {

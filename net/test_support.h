@@ -18,9 +18,11 @@
 #include <asio/io_context.hpp>
 #include <chrono>
 #include <deque>
+#include <filesystem>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <string>
 #include <thread>
 #include <vector>
@@ -79,9 +81,18 @@ bool poll_until(DrainFn drainAll,
 
 // An in-process RelayServer bound to an OS-assigned loopback port, running
 // on its own io_context + thread pool for the lifetime of the object.
+//
+// Phase 4: the server now persists each room to
+// `<dataDir>/<docName>.{snapshot,oplog}` (see net/relay_server.h). Each
+// TestServer gets its OWN fresh, uniquely-named temp directory for this --
+// critical for test isolation: without it, every test using a given
+// docName (e.g. "doc-basic") would silently load whatever a PREVIOUS test
+// run left on disk instead of starting from a truly empty room, and
+// running net_tests would litter the working directory with stray files.
+// Best-effort removed in the destructor.
 class TestServer {
 public:
-    explicit TestServer(unsigned numThreads = 2) : server_(ctx_) {
+    explicit TestServer(unsigned numThreads = 2) : server_(ctx_, makeTempDataDir()) {
         port_ = server_.start(0);
         workGuard_.emplace(asio::make_work_guard(ctx_));
         threads_.reserve(numThreads);
@@ -94,6 +105,8 @@ public:
         ctx_.stop();
         for (auto& t : threads_)
             t.join();
+        std::error_code ec;
+        std::filesystem::remove_all(dataDir_, ec);
     }
 
     TestServer(const TestServer&) = delete;
@@ -104,6 +117,15 @@ public:
     }
 
 private:
+    std::filesystem::path makeTempDataDir() {
+        std::random_device rd;
+        dataDir_ = std::filesystem::temp_directory_path() /
+                   ("net_test_server_" + std::to_string(rd()) + "_" + std::to_string(rd()));
+        std::filesystem::create_directories(dataDir_);
+        return dataDir_;
+    }
+
+    std::filesystem::path dataDir_; // set by makeTempDataDir(), called from the ctor init list.
     asio::io_context ctx_;
     RelayServer server_;
     std::uint16_t port_ = 0;
@@ -117,19 +139,26 @@ private:
 class TestPeer {
 public:
     explicit TestPeer(crdt::AgentId agent) : doc_(agent), buf_(doc_) {
-        Client::Callbacks callbacks;
-        callbacks.onRemoteOps = [this](const std::vector<crdt::Op>& ops) {
-            for (const crdt::Op& op : ops)
-                buf_.apply(op);
-        };
-        callbacks.onNeedStateVector = [this] { return doc_.stateVector(); };
-        callbacks.onNeedDiff = [this](const crdt::StateVector& sv) { return doc_.diffSince(sv); };
-        callbacks.onStateChange = [this](ConnState s, std::string detail) {
-            lastStateDetail_ = std::move(detail);
-            (void)s;
-        };
-        client_ = std::make_unique<Client>(uiQueue_.poster(), agent, std::move(callbacks));
+        setup();
     }
+
+    // Phase 4: wraps an ALREADY-BUILT Document -- e.g. crdt::storage::load()
+    // 's result -- instead of starting empty. This is what lets a test
+    // exercise the phase's flagship acceptance scenario ("persist, restart
+    // client object, resync") using the SAME net::Client-based peer type
+    // loopback_test.cpp/partition_test.cpp already use for the non-
+    // persisted convergence tests, standing in for CrdtText+NetworkBridge
+    // minus the FTXUI dependency neither of those can be constructed
+    // without (NetworkBridge's UiPoster is screen_.Post/PostEvent, which
+    // only ever actually runs queued closures while a REAL
+    // ftxui::ScreenInteractive is inside Loop() -- not something a
+    // headless test can drive).
+    explicit TestPeer(crdt::Document loadedDocument) : doc_(std::move(loadedDocument)), buf_(doc_) {
+        setup();
+    }
+
+    TestPeer(const TestPeer&) = delete;
+    TestPeer& operator=(const TestPeer&) = delete;
 
     void connect(std::uint16_t port, const std::string& docName, const std::string& name) {
         client_->start("127.0.0.1", port, docName, name);
@@ -173,12 +202,63 @@ public:
         return doc_;
     }
 
+    // Phase 4 presence -- mirrors editor/network_bridge.cpp's wiring (see
+    // the ctor): sendAwareness() forwards straight to the real
+    // net::Client, and awareness()/colorIndex()/roomInfo() expose what's
+    // accumulated so far after the caller drain()s.
+    void sendAwareness(AwarenessState state) {
+        client_->sendAwareness(std::move(state));
+    }
+    [[nodiscard]] const AwarenessTable& awareness() const {
+        return awareness_;
+    }
+    [[nodiscard]] std::uint8_t colorIndex() const {
+        return colorIndex_;
+    }
+    [[nodiscard]] const std::string& roomInfo() const {
+        return roomInfo_;
+    }
+
 private:
+    // Shared by both constructors -- doc_/buf_ are already fully
+    // constructed (via the member-init list) by the time this runs, so it
+    // only needs to wire up the Client and its callbacks, identically
+    // regardless of how doc_ came to hold whatever it holds.
+    void setup() {
+        Client::Callbacks callbacks;
+        callbacks.onRemoteOps = [this](const std::vector<crdt::Op>& ops) {
+            for (const crdt::Op& op : ops)
+                buf_.apply(op);
+        };
+        callbacks.onNeedStateVector = [this] { return doc_.stateVector(); };
+        callbacks.onNeedDiff = [this](const crdt::StateVector& sv) { return doc_.diffSince(sv); };
+        callbacks.onStateChange = [this](ConnState s, std::string detail) {
+            lastStateDetail_ = std::move(detail);
+            (void)s;
+        };
+        // Phase 4: merge incoming awareness into a plain AwarenessTable --
+        // the same real component editor/network_bridge.cpp uses, exercised
+        // here over a real socket instead of unit-tested in isolation
+        // (net/awareness_test.cpp already covers the table's own LWW/
+        // timeout logic directly).
+        callbacks.onAwareness = [this](const std::vector<AwarenessEntry>& entries) {
+            awareness_.receive(entries, std::chrono::steady_clock::now());
+        };
+        callbacks.onWelcome = [this](std::uint8_t colorIndex, std::string roomInfo) {
+            colorIndex_ = colorIndex;
+            roomInfo_ = std::move(roomInfo);
+        };
+        client_ = std::make_unique<Client>(uiQueue_.poster(), doc_.agent(), std::move(callbacks));
+    }
+
     crdt::Document doc_;
     crdt::OpBuffer buf_;
     ManualUiQueue uiQueue_;
     std::unique_ptr<Client> client_;
     std::string lastStateDetail_;
+    AwarenessTable awareness_;
+    std::uint8_t colorIndex_ = 0;
+    std::string roomInfo_;
 };
 
 } // namespace net::test

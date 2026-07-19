@@ -6,6 +6,22 @@
 
 namespace editor {
 
+std::pair<size_t, size_t> line_col_of(size_t offset, const std::vector<std::string>& ls) {
+    if (ls.empty()) {
+        return {0, 0};
+    }
+    size_t remaining = offset;
+    for (size_t i = 0; i < ls.size(); ++i) {
+        const size_t line_len = ls[i].size();
+        if (remaining <= line_len) {
+            return {i, remaining};
+        }
+        remaining -= line_len + 1; // +1 for the '\n' separator consumed
+    }
+    // offset at or past the logical end: clamp to the end of the last line.
+    return {ls.size() - 1, ls.back().size()};
+}
+
 EditorState::EditorState(std::unique_ptr<TextBuffer> buffer, std::string filename)
     : buffer_(std::move(buffer)), filename_(std::move(filename)) {}
 
@@ -31,19 +47,7 @@ std::vector<std::string> EditorState::lines() const {
 }
 
 std::pair<size_t, size_t> EditorState::cursor_line_col(const std::vector<std::string>& ls) const {
-    if (ls.empty()) {
-        return {0, 0};
-    }
-    size_t remaining = cursor_;
-    for (size_t i = 0; i < ls.size(); ++i) {
-        const size_t line_len = ls[i].size();
-        if (remaining <= line_len) {
-            return {i, remaining};
-        }
-        remaining -= line_len + 1; // +1 for the '\n' separator consumed
-    }
-    // Cursor at or past the logical end: clamp to the end of the last line.
-    return {ls.size() - 1, ls.back().size()};
+    return line_col_of(cursor_, ls);
 }
 
 size_t
