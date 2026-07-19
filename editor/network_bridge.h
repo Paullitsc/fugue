@@ -12,6 +12,7 @@
 #include "client.h"
 #include "crdt_text.h"
 #include "editor_state.h"
+#include "suggestion.h"
 
 #include <cstdint>
 #include <ftxui/component/screen_interactive.hpp>
@@ -91,6 +92,45 @@ public:
     // persist>) rather than this callback carrying the ops directly.
     std::function<void()> on_document_changed;
 
+    // Phase 5: active (Proposed, not yet Withdrawn/Resolved) AI-participant
+    // suggestions, merged as net::Client::Callbacks::onSuggestion delivers
+    // frames -- read fresh every render (editor_component.cpp), never
+    // touches crdtText_/Document itself (see net/suggestion.h's own
+    // boundary note), same structural separation awareness_ already has.
+    [[nodiscard]] const net::SuggestionTable& suggestions() const {
+        return suggestions_;
+    }
+
+    // Attempts to accept `id`: resolves anchors against THIS client's
+    // CURRENT Document (net::checkSuggestionStale) and, if the live text in
+    // the resolved range still matches what was proposed, applies
+    // crdtText_.erase(range)+crdtText_.insert(range, replacement) on THIS
+    // client's own Document -- the agent's own process NEVER applies the
+    // edit, see plans/phase-5-ai-agent.md's #1 pitfall -- and adjusts the
+    // local cursor via EditorState::note_external_edit (this edit lands
+    // wherever the suggestion's range was, not necessarily at the cursor,
+    // so it needs the same cursor-pinning treatment a remote edit gets, not
+    // the cursor-relative treatment EditorState::insert_text/backspace
+    // give a real keystroke). Broadcasts Resolved{Accepted} either way it
+    // resolves -- unless `id` isn't currently active, which is a complete
+    // no-op (nothing to resolve, nothing to broadcast).
+    //
+    // If the range has drifted since the proposal (net::checkSuggestionStale
+    // says stale), applies nothing and broadcasts Resolved{Rejected}
+    // instead ("reject-with-stale" -- plans/phase-5-ai-agent.md 5.2's
+    // explicitly-required race).
+    //
+    // Returns true iff the Document was actually mutated -- the caller
+    // (editor_component.cpp) must then treat this exactly like any other
+    // local edit: call the SAME on_local_edit hook a keystroke would (flush
+    // + persist). Returns false for both the stale and unknown-id cases
+    // (nothing to flush in either).
+    bool accept_suggestion(net::SuggestionId id);
+
+    // Rejects `id` outright -- no staleness check (rejection never touches
+    // the Document). No-op if `id` isn't currently active.
+    void reject_suggestion(net::SuggestionId id);
+
 private:
     CrdtText& crdtText_;
     EditorState& state_;
@@ -99,6 +139,7 @@ private:
     net::AwarenessTable awareness_;
     std::uint8_t colorIndex_ = 0; // server-assigned (Welcome::colorIndex); 0 until then.
     std::string clientName_;      // set in connect(); used to build our own AwarenessState.
+    net::SuggestionTable suggestions_;
 };
 
 } // namespace editor

@@ -62,6 +62,12 @@ NetworkBridge::NetworkBridge(CrdtText& crdtText,
     callbacks.onWelcome = [this](std::uint8_t colorIndex, std::string /*roomInfo*/) {
         colorIndex_ = colorIndex;
     };
+    // Phase 5: merge into our SuggestionTable -- never touches
+    // crdtText_/Document (see net/suggestion.h's own boundary note), same
+    // structural separation as onAwareness above.
+    callbacks.onSuggestion = [this](const net::SuggestionMessage& msg) {
+        suggestions_.receive(msg);
+    };
 
     net::Client::UiPoster poster = [this](std::function<void()> fn) {
         screen_.Post(std::move(fn));
@@ -100,6 +106,67 @@ void NetworkBridge::note_local_cursor_moved() {
         .colorIndex = colorIndex_,
         .cursor = {.anchor = anchor, .head = anchor},
     });
+}
+
+bool NetworkBridge::accept_suggestion(net::SuggestionId id) {
+    const auto it = suggestions_.active().find(id);
+    if (it == suggestions_.active().end()) {
+        return false; // already gone (withdrawn/resolved elsewhere) -- nothing to do.
+    }
+    const net::Propose proposal = it->second; // copy -- suggestions_.receive() below erases it.
+
+    const net::StaleCheck check = net::checkSuggestionStale(crdtText_.document().items(),
+                                                            proposal.anchorStart,
+                                                            proposal.anchorEnd,
+                                                            proposal.originalText);
+
+    if (check.stale) {
+        const net::SuggestionMessage msg{
+            net::Resolved{.suggestionId = id, .outcome = net::ResolvedOutcome::Rejected}};
+        // Applied locally too -- the relay excludes the sender from its own
+        // broadcast (see net/test_support.h's resolveSuggestionLocally doc
+        // comment for the full rationale), so without this OUR OWN
+        // suggestions_ would never learn this suggestion was just resolved.
+        suggestions_.receive(msg);
+        client_->sendSuggestion(msg);
+        return false;
+    }
+
+    // NEVER the agent's own process -- this Document belongs to the human
+    // accepting the suggestion (plans/phase-5-ai-agent.md's #1 pitfall).
+    // Uses CrdtText's arbitrary-position insert/erase (not
+    // EditorState::insert_text/backspace, which are cursor-relative) since
+    // the suggestion's range is wherever it is, not necessarily at the
+    // cursor.
+    const std::size_t pos = check.range.startIndex;
+    const std::size_t removedLen = check.range.endIndex - check.range.startIndex;
+    if (removedLen > 0) {
+        crdtText_.erase(pos, removedLen);
+    }
+    if (!proposal.replacement.empty()) {
+        crdtText_.insert(pos, proposal.replacement);
+    }
+    // This edit lands wherever the suggestion's range was, not at the local
+    // cursor -- the same cursor-pinning treatment a REMOTE edit gets (see
+    // onRemoteOps above), not the cursor-relative treatment a real
+    // keystroke gets from EditorState::insert_text/backspace.
+    state_.note_external_edit(pos, removedLen, proposal.replacement.size());
+
+    const net::SuggestionMessage msg{
+        net::Resolved{.suggestionId = id, .outcome = net::ResolvedOutcome::Accepted}};
+    suggestions_.receive(msg);
+    client_->sendSuggestion(msg);
+    return true;
+}
+
+void NetworkBridge::reject_suggestion(net::SuggestionId id) {
+    if (!suggestions_.active().contains(id)) {
+        return; // already gone -- nothing to resolve.
+    }
+    const net::SuggestionMessage msg{
+        net::Resolved{.suggestionId = id, .outcome = net::ResolvedOutcome::Rejected}};
+    suggestions_.receive(msg);
+    client_->sendSuggestion(msg);
 }
 
 } // namespace editor

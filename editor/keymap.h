@@ -23,6 +23,20 @@ enum class Action {
     kNewline,
     kSave,
     kQuit,
+    // Phase 5: AI-suggestion review. Bound to Ctrl-modified keys rather
+    // than the plan's literal bare "a"/"r" (plans/phase-5-ai-agent.md
+    // 5.3's suggested keys) -- this is a plain-text editor where every
+    // printable character, including 'a' and 'r', is itself meaningful
+    // input (see OnEvent's is_character() fallback), so binding bare
+    // letters to actions would silently swallow ordinary typing the
+    // instant any suggestion was active. Ctrl-modified keys follow this
+    // project's own existing convention (Ctrl-S save, Ctrl-Q quit) instead.
+    // See docs/WIRE_FORMAT.md and the phase's final report for this
+    // documented deviation.
+    kSuggestionNext,
+    kSuggestionPrev,
+    kSuggestionAccept,
+    kSuggestionReject,
 };
 
 struct KeyBinding {
