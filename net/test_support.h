@@ -139,31 +139,26 @@ private:
 class TestPeer {
 public:
     explicit TestPeer(crdt::AgentId agent) : doc_(agent), buf_(doc_) {
-        Client::Callbacks callbacks;
-        callbacks.onRemoteOps = [this](const std::vector<crdt::Op>& ops) {
-            for (const crdt::Op& op : ops)
-                buf_.apply(op);
-        };
-        callbacks.onNeedStateVector = [this] { return doc_.stateVector(); };
-        callbacks.onNeedDiff = [this](const crdt::StateVector& sv) { return doc_.diffSince(sv); };
-        callbacks.onStateChange = [this](ConnState s, std::string detail) {
-            lastStateDetail_ = std::move(detail);
-            (void)s;
-        };
-        // Phase 4: merge incoming awareness into a plain AwarenessTable --
-        // the same real component editor/network_bridge.cpp uses, exercised
-        // here over a real socket instead of unit-tested in isolation
-        // (net/awareness_test.cpp already covers the table's own LWW/
-        // timeout logic directly).
-        callbacks.onAwareness = [this](const std::vector<AwarenessEntry>& entries) {
-            awareness_.receive(entries, std::chrono::steady_clock::now());
-        };
-        callbacks.onWelcome = [this](std::uint8_t colorIndex, std::string roomInfo) {
-            colorIndex_ = colorIndex;
-            roomInfo_ = std::move(roomInfo);
-        };
-        client_ = std::make_unique<Client>(uiQueue_.poster(), agent, std::move(callbacks));
+        setup();
     }
+
+    // Phase 4: wraps an ALREADY-BUILT Document -- e.g. crdt::storage::load()
+    // 's result -- instead of starting empty. This is what lets a test
+    // exercise the phase's flagship acceptance scenario ("persist, restart
+    // client object, resync") using the SAME net::Client-based peer type
+    // loopback_test.cpp/partition_test.cpp already use for the non-
+    // persisted convergence tests, standing in for CrdtText+NetworkBridge
+    // minus the FTXUI dependency neither of those can be constructed
+    // without (NetworkBridge's UiPoster is screen_.Post/PostEvent, which
+    // only ever actually runs queued closures while a REAL
+    // ftxui::ScreenInteractive is inside Loop() -- not something a
+    // headless test can drive).
+    explicit TestPeer(crdt::Document loadedDocument) : doc_(std::move(loadedDocument)), buf_(doc_) {
+        setup();
+    }
+
+    TestPeer(const TestPeer&) = delete;
+    TestPeer& operator=(const TestPeer&) = delete;
 
     void connect(std::uint16_t port, const std::string& docName, const std::string& name) {
         client_->start("127.0.0.1", port, docName, name);
@@ -225,6 +220,37 @@ public:
     }
 
 private:
+    // Shared by both constructors -- doc_/buf_ are already fully
+    // constructed (via the member-init list) by the time this runs, so it
+    // only needs to wire up the Client and its callbacks, identically
+    // regardless of how doc_ came to hold whatever it holds.
+    void setup() {
+        Client::Callbacks callbacks;
+        callbacks.onRemoteOps = [this](const std::vector<crdt::Op>& ops) {
+            for (const crdt::Op& op : ops)
+                buf_.apply(op);
+        };
+        callbacks.onNeedStateVector = [this] { return doc_.stateVector(); };
+        callbacks.onNeedDiff = [this](const crdt::StateVector& sv) { return doc_.diffSince(sv); };
+        callbacks.onStateChange = [this](ConnState s, std::string detail) {
+            lastStateDetail_ = std::move(detail);
+            (void)s;
+        };
+        // Phase 4: merge incoming awareness into a plain AwarenessTable --
+        // the same real component editor/network_bridge.cpp uses, exercised
+        // here over a real socket instead of unit-tested in isolation
+        // (net/awareness_test.cpp already covers the table's own LWW/
+        // timeout logic directly).
+        callbacks.onAwareness = [this](const std::vector<AwarenessEntry>& entries) {
+            awareness_.receive(entries, std::chrono::steady_clock::now());
+        };
+        callbacks.onWelcome = [this](std::uint8_t colorIndex, std::string roomInfo) {
+            colorIndex_ = colorIndex;
+            roomInfo_ = std::move(roomInfo);
+        };
+        client_ = std::make_unique<Client>(uiQueue_.poster(), doc_.agent(), std::move(callbacks));
+    }
+
     crdt::Document doc_;
     crdt::OpBuffer buf_;
     ManualUiQueue uiQueue_;

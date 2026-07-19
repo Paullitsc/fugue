@@ -34,6 +34,7 @@ add_executable(net_tests
     framing_test.cpp
     loopback_test.cpp
     partition_test.cpp
+    persistence_integration_test.cpp
 )
 target_link_libraries(net_tests PRIVATE Catch2::Catch2WithMain net_proto)
 # Loopback/partition tests spin up real threads + real localhost sockets and
