@@ -31,6 +31,15 @@ public:
     virtual std::string line(size_t line) const = 0;
 };
 
+// Shared str()-based line splitting (scans for '\n' each call — O(n) per
+// call rather than maintaining a line index; fine at the file sizes this
+// phase targets, revisit with a maintained line-offset index if larger
+// files matter). Used by both GapBufferText and CrdtText (editor/
+// crdt_text.h) so the "trailing newline doesn't start an extra empty line"
+// convention lives in exactly one place.
+[[nodiscard]] size_t line_count_of(const std::string& text);
+[[nodiscard]] std::string line_of(const std::string& text, size_t line);
+
 // TextBuffer backed by GapBuffer. Line lookups are computed by scanning
 // str() for '\n' each call — O(n) per call rather than maintaining a line
 // index. Fine at the file sizes this phase targets (hundreds of lines);

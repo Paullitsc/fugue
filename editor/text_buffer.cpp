@@ -2,6 +2,42 @@
 
 namespace editor {
 
+size_t line_count_of(const std::string& text) {
+    if (text.empty()) {
+        return 1;
+    }
+    size_t count = 1;
+    for (const char c : text) {
+        if (c == '\n') {
+            ++count;
+        }
+    }
+    // A trailing newline terminates the last line rather than starting a
+    // new empty one (a file ending in '\n' has as many lines as newlines).
+    if (text.back() == '\n') {
+        --count;
+    }
+    return count;
+}
+
+std::string line_of(const std::string& text, size_t line) {
+    size_t start = 0;
+    size_t current = 0;
+    while (current < line) {
+        const size_t nl = text.find('\n', start);
+        if (nl == std::string::npos) {
+            return {}; // requested line past end of buffer; defensive empty.
+        }
+        start = nl + 1;
+        ++current;
+    }
+    size_t end = text.find('\n', start);
+    if (end == std::string::npos) {
+        end = text.size();
+    }
+    return text.substr(start, end - start);
+}
+
 GapBufferText::GapBufferText(std::string_view initial) {
     buffer_.insert(0, initial);
 }
@@ -23,41 +59,11 @@ std::string GapBufferText::str() const {
 }
 
 size_t GapBufferText::line_count() const {
-    const std::string s = buffer_.str();
-    if (s.empty()) {
-        return 1;
-    }
-    size_t count = 1;
-    for (const char c : s) {
-        if (c == '\n') {
-            ++count;
-        }
-    }
-    // A trailing newline terminates the last line rather than starting a
-    // new empty one (a file ending in '\n' has as many lines as newlines).
-    if (s.back() == '\n') {
-        --count;
-    }
-    return count;
+    return line_count_of(buffer_.str());
 }
 
 std::string GapBufferText::line(size_t line) const {
-    const std::string s = buffer_.str();
-    size_t start = 0;
-    size_t current = 0;
-    while (current < line) {
-        const size_t nl = s.find('\n', start);
-        if (nl == std::string::npos) {
-            return {}; // requested line past end of buffer; defensive empty.
-        }
-        start = nl + 1;
-        ++current;
-    }
-    size_t end = s.find('\n', start);
-    if (end == std::string::npos) {
-        end = s.size();
-    }
-    return s.substr(start, end - start);
+    return line_of(buffer_.str(), line);
 }
 
 } // namespace editor
