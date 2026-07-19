@@ -54,6 +54,13 @@ render_status_bar(const EditorState& state, size_t cursor_line, size_t cursor_co
     if (state.dirty()) {
         left += " [+]";
     }
+    // Phase 3: connection state (online/offline/syncing/...), or nothing
+    // at all in standalone mode -- connection_status() is only ever set
+    // by a NetworkBridge, so this is a complete no-op visually unless
+    // networked mode is actually in use.
+    if (!state.connection_status().empty()) {
+        left += " [" + state.connection_status() + "]";
+    }
     std::string right =
         "Ln " + std::to_string(cursor_line + 1) + ", Col " + std::to_string(cursor_col + 1);
 
@@ -75,8 +82,11 @@ render_status_bar(const EditorState& state, size_t cursor_line, size_t cursor_co
 
 class EditorComponentBase : public ftxui::ComponentBase {
 public:
-    EditorComponentBase(EditorState state, ftxui::ScreenInteractive& screen)
-        : state_(std::move(state)), screen_(screen), keymap_(default_keymap()) {}
+    EditorComponentBase(EditorState& state,
+                        ftxui::ScreenInteractive& screen,
+                        std::function<void()> on_local_edit)
+        : state_(state), screen_(screen), keymap_(default_keymap()),
+          on_local_edit_(std::move(on_local_edit)) {}
 
     ftxui::Element OnRender() override {
         // Read terminal dimensions fresh every frame rather than caching a
@@ -124,12 +134,23 @@ public:
             state_.insert_text(event.character());
             pending_quit_confirm_ = false;
             state_.clear_status_message();
+            notify_local_edit();
             return true;
         }
         return false;
     }
 
 private:
+    // Phase 3: called right after every state-mutating action caused by a
+    // LOCAL keystroke (typed characters, Enter, Backspace, Delete -- never
+    // cursor moves, save, or quit, which don't touch buffer content). A
+    // complete no-op in standalone mode (on_local_edit_ is unset).
+    void notify_local_edit() {
+        if (on_local_edit_) {
+            on_local_edit_();
+        }
+    }
+
     void dispatch(Action action) {
         // Any action other than a repeated Ctrl-Q cancels a pending quit
         // confirmation.
@@ -141,10 +162,12 @@ private:
         case Action::kBackspace:
             state_.backspace();
             state_.clear_status_message();
+            notify_local_edit();
             break;
         case Action::kDelete:
             state_.delete_forward();
             state_.clear_status_message();
+            notify_local_edit();
             break;
         case Action::kMoveLeft:
             state_.move_left();
@@ -173,6 +196,7 @@ private:
         case Action::kNewline:
             state_.insert_text("\n");
             state_.clear_status_message();
+            notify_local_edit();
             break;
         case Action::kSave:
             save();
@@ -211,16 +235,19 @@ private:
                                   "(Ctrl-S to save first)");
     }
 
-    EditorState state_;
+    EditorState& state_;
     ftxui::ScreenInteractive& screen_;
     std::vector<KeyBinding> keymap_;
     bool pending_quit_confirm_ = false;
+    std::function<void()> on_local_edit_;
 };
 
 } // namespace
 
-ftxui::Component make_editor_component(EditorState state, ftxui::ScreenInteractive& screen) {
-    return ftxui::Make<EditorComponentBase>(std::move(state), screen);
+ftxui::Component make_editor_component(EditorState& state,
+                                       ftxui::ScreenInteractive& screen,
+                                       std::function<void()> on_local_edit) {
+    return ftxui::Make<EditorComponentBase>(state, screen, std::move(on_local_edit));
 }
 
 } // namespace editor

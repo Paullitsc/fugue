@@ -1,5 +1,7 @@
 #include "editor_state.h"
 
+#include "cursor_adjust.h"
+
 #include <algorithm>
 
 namespace editor {
@@ -171,6 +173,18 @@ void EditorState::page_down(size_t page_size) {
     const size_t new_line = std::min(line + page_size, last_line);
     cursor_ = offset_of_line_col(ls, new_line, preferred_col_);
     viewport_top_ += page_size;
+}
+
+void EditorState::note_external_edit(size_t pos, size_t removed_len, size_t inserted_len) {
+    if (removed_len == 0 && inserted_len == 0) {
+        return;
+    }
+    cursor_ = adjust_cursor_for_remote_edit(cursor_, pos, removed_len, inserted_len);
+    preferred_col_ = cursor_line_col(lines()).second;
+    // A remote edit changes buffer().str() the same as a local one does --
+    // "dirty" means "differs from what's on disk," which is now true
+    // regardless of which side authored the change.
+    dirty_ = true;
 }
 
 void EditorState::scroll_into_view(size_t visible_rows) {
