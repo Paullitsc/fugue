@@ -8,6 +8,8 @@ add_executable(unit_tests
     op_buffer_test.cpp
     encode_test.cpp
     crdt_properties.cpp
+    anchor_test.cpp
+    storage_test.cpp
 )
 target_link_libraries(unit_tests PRIVATE Catch2::Catch2WithMain crdt rapidcheck rapidcheck_catch)
 # rapidcheck's Maybe.h uses std::aligned_storage, deprecated (not removed) in

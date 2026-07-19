@@ -8,6 +8,17 @@ namespace crdt {
 
 Document::Document(AgentId agent, IntegrateAlgorithm algo) : agent_(agent), algo_(algo) {}
 
+Document Document::fromSnapshot(AgentId agent,
+                                std::vector<Item> items,
+                                StateVector stateVector,
+                                IntegrateAlgorithm algo) {
+    Document doc(agent, algo);
+    doc.items_ = std::move(items);
+    doc.stateVector_ = std::move(stateVector);
+    // doc.opLog_ stays empty -- see the doc comment on the declaration.
+    return doc;
+}
+
 // ---- position lookups --------------------------------------------------
 
 Document::Pos Document::findItemPos(const std::optional<Id>& id) const {

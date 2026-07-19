@@ -38,6 +38,41 @@ class Document {
 public:
     explicit Document(AgentId agent, IntegrateAlgorithm algo = IntegrateAlgorithm::YataMod);
 
+    // Reconstructs a Document directly from a full-document snapshot
+    // (crdt/storage.h's persistence layer) -- restores `items_`/
+    // `stateVector_` VERBATIM rather than replaying anything through
+    // integrate(): a snapshot's item order IS the correct, already-resolved
+    // document order (integrate()'s concurrent-insertion conflict
+    // resolution only matters at the moment two replicas race to insert
+    // near the same position; a snapshot was taken by exactly one replica
+    // after any such race had already resolved, so replaying it would be
+    // both redundant and wrong -- it could re-run YATA scans against origin
+    // ids that aren't in `items_` yet mid-restore).
+    //
+    // `opLog_` starts EMPTY, deliberately -- this is the "empty log right
+    // after a base snapshot" state any peer starts from; the persisted
+    // complement to a snapshot is the separate, append-only .oplog file
+    // (crdt/storage.h), which the caller replays on top via applyRemote()
+    // AFTER this factory returns, exactly like any other batch of ops
+    // arriving from a peer. One consequence, documented here because it's
+    // easy to miss: diffSince() against a state vector OLDER than the
+    // snapshot's own coverage can only return what's been re-applied since
+    // (i.e. the oplog tail replayed after this call) -- history folded into
+    // the snapshot itself is not individually replayable. In practice this
+    // is a non-issue for the supported "offline edit -> restart -> resync
+    // with a peer this replica has synced with before" flow (that peer
+    // already has the pre-snapshot history from having synced with us
+    // earlier), but a brand-new peer with an empty state vector connecting
+    // for the first time AFTER this replica has already compacted its
+    // on-disk log would not receive the fully history through this
+    // Document alone. See crdt/storage.h and docs/WIRE_FORMAT.md for the
+    // full discussion.
+    [[nodiscard]] static Document
+    fromSnapshot(AgentId agent,
+                 std::vector<Item> items,
+                 StateVector stateVector,
+                 IntegrateAlgorithm algo = IntegrateAlgorithm::YataMod);
+
     // Inserts `text` (1+ chars) at visible index `index` (tombstone-skipping
     // -- index counts only non-deleted characters). Returns the InsertOp to
     // broadcast; every character in `text` shares this one op (contiguous
@@ -73,6 +108,18 @@ public:
     // Ops in this document's log that `sv` doesn't yet cover, in causal
     // (log) order -- safe to apply on a peer one at a time via applyRemote.
     [[nodiscard]] std::vector<Op> diffSince(const StateVector& sv) const;
+
+    // Read-only view of the item list in document order (tombstones
+    // included). Exposed for Phase 4's presence layer -- awareness cursor
+    // anchors are resolved against this (crdt/anchor.h's
+    // resolveAnchorToVisibleIndex/visibleIndexToAnchor are pure free
+    // functions over exactly this shape, kept out of Document itself so
+    // they're independently unit-testable) -- and for crdt/storage.h's
+    // snapshot writer. Callers must not assume the returned reference
+    // stays valid across any subsequent non-const call on this Document.
+    [[nodiscard]] const std::vector<Item>& items() const {
+        return items_;
+    }
 
     [[nodiscard]] AgentId agent() const {
         return agent_;

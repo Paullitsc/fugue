@@ -240,6 +240,8 @@ std::vector<std::byte> encodeSnapshot(const Snapshot& snap) {
         putOptionalId(out, item.originRight);
         out.push_back(static_cast<std::byte>(item.deleted ? 1 : 0));
     }
+    const std::vector<std::byte> sv = encodeStateVector(snap.stateVector);
+    out.insert(out.end(), sv.begin(), sv.end());
     return out;
 }
 
@@ -288,8 +290,15 @@ std::expected<Snapshot, DecodeError> decodeSnapshot(std::span<const std::byte> b
             .deleted = deletedByte != 0,
         });
     }
-    if (!in.empty())
-        return std::unexpected(DecodeError::TrailingBytes);
+
+    // decodeStateVector itself insists its input is exactly consumed (own
+    // TrailingBytes check), so hand it whatever's left rather than trying
+    // to pre-slice an exact-length span here -- it also happens to double
+    // as this function's own trailing-bytes check.
+    auto sv = decodeStateVector(in);
+    if (!sv)
+        return std::unexpected(sv.error());
+    snap.stateVector = std::move(*sv);
     return snap;
 }
 
