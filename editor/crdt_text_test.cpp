@@ -40,6 +40,21 @@ TEST_CASE("CrdtText: constructing with initial content seeds the document", "[cr
     CHECK(text.size() == 6);
 }
 
+TEST_CASE("CrdtText: constructing from a pre-built Document (persistence load path) works",
+          "[crdt_text]") {
+    crdt::Document loaded =
+        crdt::Document::fromSnapshot(kLocal, {}, {}); // an empty restored document.
+    CrdtText text(std::move(loaded));
+    CHECK(text.str().empty());
+    CHECK(text.document().agent() == kLocal);
+
+    // Still fully usable afterward -- local edits/drainLocalOps work
+    // exactly like a freshly-constructed CrdtText.
+    text.insert(0, "restored");
+    CHECK(text.str() == "restored");
+    CHECK_FALSE(text.drainLocalOps().empty());
+}
+
 TEST_CASE("CrdtText: line_count/line match manual splitting, including a trailing newline",
           "[crdt_text]") {
     CrdtText text(kLocal, "abc\nde\nfghij");

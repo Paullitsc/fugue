@@ -8,12 +8,14 @@
 // net/client.h's file-level threading comment for the contract this
 // relies on.
 
+#include "awareness.h"
 #include "client.h"
 #include "crdt_text.h"
 #include "editor_state.h"
 
 #include <cstdint>
 #include <ftxui/component/screen_interactive.hpp>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -51,11 +53,52 @@ public:
     // what actually delivers them, per the phase's offline-first design.
     void flush_local_edits();
 
+    // Phase 4: call after ANY action that moves the local cursor (typing,
+    // arrow keys, Home/End, page up/down -- editor_component.cpp calls
+    // this from a dedicated on_cursor_move hook, separate from
+    // on_local_edit above, since a cursor move alone produces no CRDT
+    // ops). Resolves the CURRENT cursor position to a CRDT anchor
+    // (crdt::visibleIndexToAnchor) and broadcasts it via
+    // net::Client::sendAwareness -- which itself rate-limits/coalesces,
+    // so it's safe to call this on every single cursor-moving keystroke.
+    void note_local_cursor_moved();
+
+    // Live remote presence, merged via AwarenessTable's LWW/timeout rules
+    // as net::Client::Callbacks::onAwareness delivers frames -- read
+    // fresh every render (editor_component.cpp), never cached across
+    // frames.
+    [[nodiscard]] const net::AwarenessTable& awareness() const {
+        return awareness_;
+    }
+
+    // This client's own clientId (== its CRDT agent id -- the awareness
+    // schema and Hello/Welcome share one identity space, see
+    // net/awareness.h) -- lets the renderer skip drawing our own cursor a
+    // second time from the awareness table.
+    [[nodiscard]] crdt::AgentId selfClientId() const {
+        return crdtText_.document().agent();
+    }
+
+    // Phase 4 persistence hook: if set (before connect()), called every
+    // time a REMOTE op actually changed the document's visible content
+    // (i.e. applyRemote didn't just stash it behind a still-missing causal
+    // dependency). main.cpp wires this to persist remote-origin ops the
+    // same way it persists local ones via flush_local_edits() -- there's
+    // no equivalent "drain" for remote ops (they go through CrdtText's
+    // OpBuffer, not the pendingLocalOps_ local-op log), so main.cpp's
+    // handler is expected to capture what changed via
+    // crdtText.document().diffSince(<state vector as of the last
+    // persist>) rather than this callback carrying the ops directly.
+    std::function<void()> on_document_changed;
+
 private:
     CrdtText& crdtText_;
     EditorState& state_;
     ftxui::ScreenInteractive& screen_;
     std::unique_ptr<net::Client> client_;
+    net::AwarenessTable awareness_;
+    std::uint8_t colorIndex_ = 0; // server-assigned (Welcome::colorIndex); 0 until then.
+    std::string clientName_;      // set in connect(); used to build our own AwarenessState.
 };
 
 } // namespace editor

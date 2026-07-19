@@ -1,5 +1,8 @@
 #include "network_bridge.h"
 
+#include "anchor.h"
+
+#include <chrono>
 #include <ftxui/component/event.hpp>
 #include <limits>
 #include <random>
@@ -21,11 +24,22 @@ NetworkBridge::NetworkBridge(CrdtText& crdtText,
     net::Client::Callbacks callbacks;
 
     callbacks.onRemoteOps = [this](const std::vector<crdt::Op>& ops) {
+        bool changed = false;
         for (const crdt::Op& op : ops) {
             std::optional<RemoteEditDelta> delta = crdtText_.applyRemote(op);
             if (delta.has_value()) {
                 state_.note_external_edit(delta->pos, delta->removedLen, delta->insertedLen);
+                changed = true;
             }
+        }
+        // Phase 4: see on_document_changed's doc comment -- main.cpp's
+        // handler re-derives exactly what to persist via diffSince(),
+        // rather than this passing `ops` through directly, since a single
+        // op landing here can transitively drain a larger backlog via
+        // CrdtText's OpBuffer (see CrdtText::applyRemote's own doc
+        // comment) than just the ones in this specific callback.
+        if (changed && on_document_changed) {
+            on_document_changed();
         }
     };
     callbacks.onNeedStateVector = [this] { return crdtText_.document().stateVector(); };
@@ -38,6 +52,15 @@ NetworkBridge::NetworkBridge(CrdtText& crdtText,
             message += ": " + detail;
         }
         state_.set_connection_status(message);
+    };
+    // Phase 4: merge into our AwarenessTable (LWW-by-clock, timeout-swept
+    // on render -- see editor_component.cpp) -- never touches
+    // crdtText_/Document, matching net::Client's own boundary.
+    callbacks.onAwareness = [this](const std::vector<net::AwarenessEntry>& entries) {
+        awareness_.receive(entries, std::chrono::steady_clock::now());
+    };
+    callbacks.onWelcome = [this](std::uint8_t colorIndex, std::string /*roomInfo*/) {
+        colorIndex_ = colorIndex;
     };
 
     net::Client::UiPoster poster = [this](std::function<void()> fn) {
@@ -59,6 +82,7 @@ void NetworkBridge::connect(std::string host,
                             std::uint16_t port,
                             std::string docName,
                             std::string clientName) {
+    clientName_ = clientName; // kept for building our own AwarenessState.
     client_->start(std::move(host), port, std::move(docName), std::move(clientName));
 }
 
@@ -66,6 +90,16 @@ void NetworkBridge::flush_local_edits() {
     for (crdt::Op& op : crdtText_.drainLocalOps()) {
         client_->sendOp(std::move(op));
     }
+}
+
+void NetworkBridge::note_local_cursor_moved() {
+    const std::optional<crdt::Id> anchor =
+        crdt::visibleIndexToAnchor(crdtText_.document().items(), state_.cursor());
+    client_->sendAwareness(net::AwarenessState{
+        .name = clientName_,
+        .colorIndex = colorIndex_,
+        .cursor = {.anchor = anchor, .head = anchor},
+    });
 }
 
 } // namespace editor

@@ -11,6 +11,20 @@
 
 namespace editor {
 
+// 0-indexed (line, col) of byte offset `offset` against a `lines` split
+// (from EditorState::lines() or an equivalent split of the same text --
+// see that method's own doc comment for the "no extra empty line from a
+// trailing newline" convention this respects). col is a byte offset
+// within that line; `offset` past the logical end clamps to the end of
+// the last line. A free function (not just a private EditorState method)
+// specifically so Phase 4's remote-cursor rendering can map an arbitrary
+// resolved anchor position the same way EditorState maps its OWN cursor_
+// (EditorState::cursor_line_col delegates to this with offset = cursor_)
+// -- one tested implementation of the byte-offset -> (line, col) mapping,
+// not two.
+[[nodiscard]] std::pair<size_t, size_t> line_col_of(size_t offset,
+                                                    const std::vector<std::string>& ls);
+
 // Editor-level state kept separate from the text store itself: cursor
 // position, viewport scroll offset, dirty flag, filename, and a status-bar
 // message. Owns the TextBuffer it edits (GapBufferText today; CrdtText in

@@ -29,6 +29,15 @@ class CrdtText : public TextBuffer {
 public:
     explicit CrdtText(crdt::AgentId agent, std::string_view initial = {});
 
+    // Phase 4: wraps an ALREADY-BUILT Document (e.g. from
+    // crdt::storage::load()) instead of starting empty -- the
+    // local-first-persistence load path. Ownership moves in; opLog_'s
+    // "empty right after a snapshot restore" state (see
+    // Document::fromSnapshot's doc comment) means drainLocalOps() starts
+    // empty too, exactly as if this were a freshly-constructed CrdtText
+    // that simply already had content.
+    explicit CrdtText(crdt::Document loadedDocument);
+
     void insert(size_t pos, std::string_view text) override;
     void erase(size_t pos, size_t len) override;
     size_t size() const override;
