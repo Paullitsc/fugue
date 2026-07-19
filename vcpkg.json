@@ -7,6 +7,8 @@
     "asio",
     "catch2",
     "rapidcheck",
-    "benchmark"
+    "benchmark",
+    "curl",
+    "nlohmann-json"
   ]
 }

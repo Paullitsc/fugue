@@ -225,6 +225,20 @@ public:
     void sendSuggestion(SuggestionMessage msg) {
         client_->sendSuggestion(std::move(msg));
     }
+    // The relay excludes the sender from its own broadcast (same policy as
+    // Awareness -- see net/awareness_relay_test.cpp's "the sender does not
+    // see its own message reflected back"), so a peer resolving its OWN
+    // suggestion (accept/reject) must apply the Resolved/Withdraw message to
+    // ITS OWN table directly, the same way a local edit updates the local
+    // Document immediately rather than waiting for a round trip -- this is
+    // exactly what editor/network_bridge.cpp's accept_suggestion/
+    // reject_suggestion must also do (call SuggestionTable::receive locally
+    // in addition to net::Client::sendSuggestion), and what
+    // agent::AgentRunner already does for its own Propose/Withdraw sends
+    // (see agent/runner.cpp).
+    void resolveSuggestionLocally(SuggestionMessage msg) {
+        suggestions_.receive(msg);
+    }
     [[nodiscard]] const SuggestionTable& suggestions() const {
         return suggestions_;
     }
