@@ -42,7 +42,7 @@ TEST_CASE("Hello round-trips through encode/decode", "[protocol][control]") {
 }
 
 TEST_CASE("Welcome round-trips", "[protocol][control]") {
-    Welcome w{.agentId = 42, .roomInfo = "3 members"};
+    Welcome w{.agentId = 42, .roomInfo = "3 members", .colorIndex = 5};
     const auto decoded = decodeControl(encodeControl(ControlMessage{w}));
     REQUIRE(decoded.has_value());
     REQUIRE(std::holds_alternative<Welcome>(*decoded));
@@ -159,16 +159,46 @@ TEST_CASE("decodeFrameContents dispatches Sync and Control correctly", "[protoco
     }
 }
 
-TEST_CASE("decodeFrameContents treats Awareness/Suggestion as reserved raw bytes",
-          "[protocol][frame]") {
+TEST_CASE("decodeFrameContents treats Suggestion as reserved raw bytes", "[protocol][frame]") {
     std::vector<std::byte> bytes{
-        static_cast<std::byte>(TopType::Awareness), std::byte{1}, std::byte{2}, std::byte{3}};
+        static_cast<std::byte>(TopType::Suggestion), std::byte{1}, std::byte{2}, std::byte{3}};
     const auto decoded = decodeFrameContents(bytes);
     REQUIRE(decoded.has_value());
     REQUIRE(std::holds_alternative<RawReserved>(*decoded));
     const auto& raw = std::get<RawReserved>(*decoded);
-    CHECK(raw.type == TopType::Awareness);
+    CHECK(raw.type == TopType::Suggestion);
     CHECK(raw.body.size() == 3);
+}
+
+TEST_CASE("decodeFrameContents dispatches Awareness to a real AwarenessMessage",
+          "[protocol][frame]") {
+    const AwarenessMessage msg{
+        .entries = {AwarenessEntry{
+            .clientId = 7,
+            .clock = 1,
+            .state = AwarenessState{.name = "alice",
+                                    .colorIndex = 2,
+                                    .cursor = {.anchor = std::nullopt, .head = std::nullopt}},
+        }}};
+    const auto body = encodeAwareness(msg);
+    std::vector<std::byte> bytes{static_cast<std::byte>(TopType::Awareness)};
+    bytes.insert(bytes.end(), body.begin(), body.end());
+
+    const auto decoded = decodeFrameContents(bytes);
+    REQUIRE(decoded.has_value());
+    REQUIRE(std::holds_alternative<AwarenessMessage>(*decoded));
+    CHECK(std::get<AwarenessMessage>(*decoded) == msg);
+}
+
+TEST_CASE("decodeFrameContents surfaces a malformed Awareness body as a ProtocolError",
+          "[protocol][frame]") {
+    // A single 0xFF byte is a truncated varint (continuation bit set, no
+    // following byte) -- must come back as a clean ProtocolError, not throw
+    // or otherwise misbehave.
+    std::vector<std::byte> bytes{static_cast<std::byte>(TopType::Awareness), std::byte{0xFF}};
+    const auto decoded = decodeFrameContents(bytes);
+    REQUIRE_FALSE(decoded.has_value());
+    CHECK(decoded.error() == ProtocolError::UnexpectedEof);
 }
 
 TEST_CASE("decodeFrameContents rejects an empty buffer", "[protocol][frame]") {
