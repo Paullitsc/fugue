@@ -78,9 +78,35 @@ void Client::stop() {
     if (!started_)
         return;
     started_ = false;
-    ioCtx_.stop(); // abandons whatever's in flight; standard asio teardown.
+
+    // Wake up whatever the io thread is currently blocked on so
+    // connectionLoop() notices `started_` went false promptly, AND
+    // actually close the live socket (if any) as a real TCP close -- NOT
+    // ioCtx_.stop(), which would abandon a suspended coroutine wherever it
+    // happens to be (e.g. blocked in readFrame()) without ever resuming
+    // it, silently skipping this exact cleanup and leaving the socket open
+    // at the OS level (the peer/server would see nothing at all, not even
+    // an EOF, until the process eventually exits). Posting this and
+    // letting the coroutine chain unwind itself on its own executor is
+    // what makes the close (and the server-visible EOF) actually happen.
+    asio::post(ioCtx_, [this] {
+        if (currentConnection_) {
+            currentConnection_->outbox.close();
+            std::error_code ec;
+            currentConnection_->socket.close(ec);
+        }
+        if (backoffTimer_)
+            backoffTimer_->cancel();
+    });
+
     if (ioThread_.joinable())
         ioThread_.join();
+
+    // io_context supports being run() again after stop() as long as
+    // restart() is called first -- connectionLoop() itself calls
+    // ioCtx_.stop() right before returning (see below), which is what
+    // actually lets ioCtx_.run() (and therefore the io thread) return.
+    ioCtx_.restart();
 }
 
 void Client::setState(ConnState newState, std::string detail) {
@@ -137,17 +163,24 @@ awaitable<void> Client::connectionLoop() {
         setState(ConnState::Offline,
                  "reconnecting in " + std::to_string(waitSeconds).substr(0, 4) + "s");
 
-        asio::steady_timer timer(ioCtx_);
-        timer.expires_after(
+        // A member (not a local) so stop() can reach in and cancel() it --
+        // see the comment there. Only "live" (has_value()) during this
+        // wait; reset right after so stop()'s posted closure doesn't touch
+        // a stale/destroyed timer on a later iteration.
+        backoffTimer_.emplace(ioCtx_);
+        backoffTimer_->expires_after(
             std::chrono::milliseconds(static_cast<long>(waitSeconds * 1000)));
         try {
-            co_await timer.async_wait(use_awaitable);
+            co_await backoffTimer_->async_wait(use_awaitable);
         } catch (const std::exception&) {
-            break; // timer cancelled by stop() -- ioCtx_.stop() abandons it.
+            backoffTimer_.reset();
+            break; // timer cancelled by stop().
         }
+        backoffTimer_.reset();
         backoffSeconds = std::min(backoffSeconds * 2.0, kMaxBackoffSeconds);
     }
     setState(ConnState::Offline, "stopped");
+    ioCtx_.stop(); // lets ioCtx_.run() (and the io thread) actually return.
 }
 
 awaitable<void> Client::writerLoop(std::shared_ptr<Connection> conn) {

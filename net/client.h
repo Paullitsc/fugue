@@ -31,10 +31,12 @@
 #include <asio/awaitable.hpp>
 #include <asio/io_context.hpp>
 #include <asio/ip/tcp.hpp>
+#include <asio/steady_timer.hpp>
 #include <atomic>
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -89,9 +91,11 @@ public:
     // the reconnect loop just keeps retrying with backoff.
     void start(std::string host, std::uint16_t port, std::string docName, std::string clientName);
 
-    // Stops the reconnect loop, aborts any in-flight connection, and joins
-    // the io thread. Safe to call multiple times / call from the
-    // destructor implicitly (called there if not already stopped).
+    // Stops the reconnect loop, closes any live connection's socket (a
+    // REAL close -- the server sees a genuine EOF, not just this process
+    // losing interest), and joins the io thread. Safe to call multiple
+    // times / call from the destructor implicitly (called there if not
+    // already stopped).
     void stop();
 
     // Best-effort: enqueues `op` for transmission if currently connected;
@@ -138,6 +142,7 @@ private:
     // directly inside a coroutine, or inside an asio::post()-scheduled
     // closure) -- see the file-level threading comment above.
     std::shared_ptr<Connection> currentConnection_;
+    std::optional<asio::steady_timer> backoffTimer_; // live only during a reconnect backoff wait.
 
     std::atomic<ConnState> state_{ConnState::Offline};
 };

@@ -28,6 +28,13 @@ target_link_libraries(relay_server_main PRIVATE net_proto)
 # with net/ keeps them next to the code they exercise.
 add_executable(net_tests
     protocol_test.cpp
+    loopback_test.cpp
+    partition_test.cpp
 )
 target_link_libraries(net_tests PRIVATE Catch2::Catch2WithMain net_proto)
-catch_discover_tests(net_tests)
+# Loopback/partition tests spin up real threads + real localhost sockets and
+# poll with multi-second timeouts -- long enough that Catch2's default
+# per-test-case timeout machinery isn't a concern, but give CTest itself a
+# generous ceiling so a genuinely hung run fails instead of blocking CI
+# forever.
+catch_discover_tests(net_tests PROPERTIES TIMEOUT 120)
