@@ -19,8 +19,12 @@ enable_testing()
 option(CRDT_BUILD_FUZZERS "Build libFuzzer targets (clang, -fsanitize=fuzzer,address)" OFF)
 
 add_subdirectory(crdt)
-add_subdirectory(editor)
+# net/ before editor/: editor_core (Phase 3) links net_proto for CrdtText's
+# net::Client integration (network_bridge.cpp), so the net_proto target
+# must already exist by the time editor/CMakeLists.txt's
+# target_link_libraries(editor_core ... net_proto) runs.
 add_subdirectory(net)
+add_subdirectory(editor)
 add_subdirectory(agent)
 add_subdirectory(tests)
 add_subdirectory(bench)

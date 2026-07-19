@@ -91,6 +91,29 @@ public:
     // is still visible (when the buffer is shorter than visible_rows).
     void scroll_into_view(size_t visible_rows);
 
+    // Phase 3: called after a REMOTE edit has already mutated buffer() in
+    // place (via CrdtText::applyRemote, driven by the network layer) --
+    // this is NOT a mutation entry point itself (nothing here touches the
+    // buffer), it only keeps cursor_/dirty_ in sync with a change that
+    // happened underneath this EditorState. `pos`/`removed_len`/
+    // `inserted_len` describe the edit exactly the way
+    // editor::adjust_cursor_for_remote_edit expects (see cursor_adjust.h
+    // for the full rule -- this is deliberately the ONLY call site for
+    // that function, to keep the cursor-stability logic in one tested
+    // place rather than inlined ad hoc).
+    void note_external_edit(size_t pos, size_t removed_len, size_t inserted_len);
+
+    // Phase 3: connection status surfaced in the status bar
+    // ("online"/"offline"/"syncing..." etc, or empty in standalone mode --
+    // render_status_bar only shows it when non-empty, so this is a no-op
+    // visually unless a NetworkBridge is actually wired up).
+    const std::string& connection_status() const {
+        return connection_status_;
+    }
+    void set_connection_status(std::string status) {
+        connection_status_ = std::move(status);
+    }
+
 private:
     size_t offset_of_line_col(const std::vector<std::string>& ls, size_t line, size_t col) const;
 
@@ -104,6 +127,7 @@ private:
     bool dirty_ = false;
     std::string filename_;
     std::string status_message_;
+    std::string connection_status_;
 };
 
 } // namespace editor
