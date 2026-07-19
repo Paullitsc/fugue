@@ -14,8 +14,9 @@ crdt::AgentId generate_random_agent_id() {
     return dist(rng); // never 0 -- reserved for the server's headless replica.
 }
 
-NetworkBridge::NetworkBridge(CrdtText& crdtText, EditorState& state,
-                              ftxui::ScreenInteractive& screen)
+NetworkBridge::NetworkBridge(CrdtText& crdtText,
+                             EditorState& state,
+                             ftxui::ScreenInteractive& screen)
     : crdtText_(crdtText), state_(state), screen_(screen) {
     net::Client::Callbacks callbacks;
 
@@ -48,14 +49,16 @@ NetworkBridge::NetworkBridge(CrdtText& crdtText, EditorState& state,
         screen_.PostEvent(ftxui::Event::Custom);
     };
 
-    client_ = std::make_unique<net::Client>(std::move(poster), crdtText_.document().agent(),
-                                             std::move(callbacks));
+    client_ = std::make_unique<net::Client>(
+        std::move(poster), crdtText_.document().agent(), std::move(callbacks));
 }
 
 NetworkBridge::~NetworkBridge() = default; // net::Client's own destructor stops it cleanly.
 
-void NetworkBridge::connect(std::string host, std::uint16_t port, std::string docName,
-                             std::string clientName) {
+void NetworkBridge::connect(std::string host,
+                            std::uint16_t port,
+                            std::string docName,
+                            std::string clientName) {
     client_->start(std::move(host), port, std::move(docName), std::move(clientName));
 }
 

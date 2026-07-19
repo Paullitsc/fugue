@@ -28,8 +28,9 @@ namespace editor {
 //      position: clamp the cursor to editPos (it "rides" to just before
 //      the edited region rather than pointing into the middle of text
 //      that no longer exists).
-[[nodiscard]] std::size_t adjust_cursor_for_remote_edit(std::size_t cursor, std::size_t editPos,
-                                                         std::size_t removedLen,
-                                                         std::size_t insertedLen);
+[[nodiscard]] std::size_t adjust_cursor_for_remote_edit(std::size_t cursor,
+                                                        std::size_t editPos,
+                                                        std::size_t removedLen,
+                                                        std::size_t insertedLen);
 
 } // namespace editor

@@ -20,7 +20,8 @@ RemoteEditDelta diff_text(const std::string& before, const std::string& after) {
     }
     const std::size_t maxSuffix = maxPrefix - prefix;
     std::size_t suffix = 0;
-    while (suffix < maxSuffix && before[before.size() - 1 - suffix] == after[after.size() - 1 - suffix]) {
+    while (suffix < maxSuffix &&
+           before[before.size() - 1 - suffix] == after[after.size() - 1 - suffix]) {
         ++suffix;
     }
     return RemoteEditDelta{
@@ -40,8 +41,9 @@ CrdtText::CrdtText(crdt::AgentId agent, std::string_view initial) : doc_(agent),
 
 void CrdtText::recordOpsSince(const crdt::StateVector& before) {
     std::vector<crdt::Op> newOps = doc_.diffSince(before);
-    pendingLocalOps_.insert(pendingLocalOps_.end(), std::make_move_iterator(newOps.begin()),
-                             std::make_move_iterator(newOps.end()));
+    pendingLocalOps_.insert(pendingLocalOps_.end(),
+                            std::make_move_iterator(newOps.begin()),
+                            std::make_move_iterator(newOps.end()));
 }
 
 void CrdtText::insert(size_t pos, std::string_view text) {

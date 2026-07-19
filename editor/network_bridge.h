@@ -8,10 +8,9 @@
 // net/client.h's file-level threading comment for the contract this
 // relies on.
 
+#include "client.h"
 #include "crdt_text.h"
 #include "editor_state.h"
-
-#include "client.h"
 
 #include <cstdint>
 #include <ftxui/component/screen_interactive.hpp>

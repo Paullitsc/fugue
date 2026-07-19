@@ -57,8 +57,10 @@ Client::~Client() {
     stop();
 }
 
-void Client::start(std::string host, std::uint16_t port, std::string docName,
-                    std::string clientName) {
+void Client::start(std::string host,
+                   std::uint16_t port,
+                   std::string docName,
+                   std::string clientName) {
     if (started_)
         return;
     started_ = true;
@@ -200,18 +202,20 @@ awaitable<void> Client::runOneConnection(tcp::socket socket) {
     currentConnection_ = conn;
 
     try {
-        co_await writeFrame(conn->socket, TopType::Control,
-                             encodeControl(ControlMessage{Hello{
-                                 .protocolVersion = kProtocolVersion,
-                                 .docName = docName_,
-                                 .clientName = clientName_,
-                                 .agentId = agentId_,
-                             }}));
+        co_await writeFrame(conn->socket,
+                            TopType::Control,
+                            encodeControl(ControlMessage{Hello{
+                                .protocolVersion = kProtocolVersion,
+                                .docName = docName_,
+                                .clientName = clientName_,
+                                .agentId = agentId_,
+                            }}));
 
         auto welcomeFrame = co_await readFrame(conn->socket);
         if (!welcomeFrame) {
             setState(ConnState::Offline,
-                     std::string("handshake failed: ") + std::string(toString(welcomeFrame.error())));
+                     std::string("handshake failed: ") +
+                         std::string(toString(welcomeFrame.error())));
             currentConnection_.reset();
             co_return;
         }
@@ -232,8 +236,8 @@ awaitable<void> Client::runOneConnection(tcp::socket socket) {
         // Needs Document, which only the UI thread may touch -- hop over,
         // get the answer, hop back (enqueueFrame does the hop-back).
         postToUi_([this] {
-            crdt::StateVector sv = callbacks_.onNeedStateVector ? callbacks_.onNeedStateVector()
-                                                                 : crdt::StateVector{};
+            crdt::StateVector sv =
+                callbacks_.onNeedStateVector ? callbacks_.onNeedStateVector() : crdt::StateVector{};
             enqueueFrame(TopType::Sync, encodeSync(SyncMessage{SyncStep1{.stateVector = sv}}));
         });
 
@@ -241,7 +245,8 @@ awaitable<void> Client::runOneConnection(tcp::socket socket) {
         for (;;) {
             auto frame = co_await readFrame(conn->socket);
             if (!frame) {
-                std::fprintf(stderr, "[client] malformed frame (%s), dropping connection\n",
+                std::fprintf(stderr,
+                             "[client] malformed frame (%s), dropping connection\n",
                              std::string(toString(frame.error())).c_str());
                 break;
             }
@@ -255,8 +260,9 @@ awaitable<void> Client::runOneConnection(tcp::socket socket) {
                 // the server). Needs Document -> UI-thread round trip.
                 crdt::StateVector serverSv = s1->stateVector;
                 postToUi_([this, serverSv] {
-                    std::vector<crdt::Op> diff =
-                        callbacks_.onNeedDiff ? callbacks_.onNeedDiff(serverSv) : std::vector<crdt::Op>{};
+                    std::vector<crdt::Op> diff = callbacks_.onNeedDiff
+                                                     ? callbacks_.onNeedDiff(serverSv)
+                                                     : std::vector<crdt::Op>{};
                     enqueueFrame(TopType::Sync, encodeSync(SyncMessage{SyncStep2{.ops = diff}}));
                 });
                 setState(ConnState::Online, "synced");

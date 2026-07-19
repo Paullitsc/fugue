@@ -122,7 +122,7 @@ TEST_CASE("loopback: late joiner catches up to the room's existing state", "[net
 
     early.localInsert(0, "existing content");
     REQUIRE(poll_until([&] { drain_all(earlyOnly); },
-                        [&] { return early.text() == "existing content"; }));
+                       [&] { return early.text() == "existing content"; }));
 
     TestPeer late(12);
     std::vector<TestPeer*> both{&early, &late};
@@ -133,8 +133,7 @@ TEST_CASE("loopback: late joiner catches up to the room's existing state", "[net
     CHECK(late.text() == "existing content");
 }
 
-TEST_CASE("loopback: an unreachable server leaves the client cleanly offline",
-          "[net][loopback]") {
+TEST_CASE("loopback: an unreachable server leaves the client cleanly offline", "[net][loopback]") {
     TestPeer lonely(999);
     // Port 1 is a reserved/privileged port essentially guaranteed not to
     // have a listener in any test environment -- connect() should just

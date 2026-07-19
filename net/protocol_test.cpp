@@ -161,8 +161,8 @@ TEST_CASE("decodeFrameContents dispatches Sync and Control correctly", "[protoco
 
 TEST_CASE("decodeFrameContents treats Awareness/Suggestion as reserved raw bytes",
           "[protocol][frame]") {
-    std::vector<std::byte> bytes{static_cast<std::byte>(TopType::Awareness), std::byte{1},
-                                  std::byte{2}, std::byte{3}};
+    std::vector<std::byte> bytes{
+        static_cast<std::byte>(TopType::Awareness), std::byte{1}, std::byte{2}, std::byte{3}};
     const auto decoded = decodeFrameContents(bytes);
     REQUIRE(decoded.has_value());
     REQUIRE(std::holds_alternative<RawReserved>(*decoded));

@@ -2,8 +2,10 @@
 
 namespace editor {
 
-std::size_t adjust_cursor_for_remote_edit(std::size_t cursor, std::size_t editPos,
-                                           std::size_t removedLen, std::size_t insertedLen) {
+std::size_t adjust_cursor_for_remote_edit(std::size_t cursor,
+                                          std::size_t editPos,
+                                          std::size_t removedLen,
+                                          std::size_t insertedLen) {
     if (editPos >= cursor) {
         return cursor;
     }

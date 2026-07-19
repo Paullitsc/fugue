@@ -15,13 +15,11 @@ TEST_CASE("insert exactly at the cursor doesn't move it (appears to the right)",
     CHECK(adjust_cursor_for_remote_edit(5, 5, 0, 3) == 5);
 }
 
-TEST_CASE("insert strictly before the cursor shifts it by the inserted length",
-          "[cursor_adjust]") {
+TEST_CASE("insert strictly before the cursor shifts it by the inserted length", "[cursor_adjust]") {
     CHECK(adjust_cursor_for_remote_edit(10, 3, 0, 4) == 14);
 }
 
-TEST_CASE("insert at the very start of the document shifts every later cursor",
-          "[cursor_adjust]") {
+TEST_CASE("insert at the very start of the document shifts every later cursor", "[cursor_adjust]") {
     CHECK(adjust_cursor_for_remote_edit(0, 0, 0, 1) == 0); // at cursor == 0: no move.
     CHECK(adjust_cursor_for_remote_edit(1, 0, 0, 1) == 2);
 }
@@ -54,8 +52,7 @@ TEST_CASE("delete range strictly containing the cursor clamps it to the delete s
     CHECK(adjust_cursor_for_remote_edit(5, 2, 6, 0) == 2);
 }
 
-TEST_CASE("delete of the whole document clamps a mid-document cursor to 0",
-          "[cursor_adjust]") {
+TEST_CASE("delete of the whole document clamps a mid-document cursor to 0", "[cursor_adjust]") {
     CHECK(adjust_cursor_for_remote_edit(7, 0, 20, 0) == 0);
 }
 
@@ -78,8 +75,7 @@ TEST_CASE("replace whose removed range contains the cursor clamps to the replace
     CHECK(adjust_cursor_for_remote_edit(5, 2, 6, 100) == 2);
 }
 
-TEST_CASE("replace at/after the cursor doesn't move it regardless of size",
-          "[cursor_adjust]") {
+TEST_CASE("replace at/after the cursor doesn't move it regardless of size", "[cursor_adjust]") {
     CHECK(adjust_cursor_for_remote_edit(5, 5, 50, 1) == 5);
     CHECK(adjust_cursor_for_remote_edit(5, 9, 1, 50) == 5);
 }

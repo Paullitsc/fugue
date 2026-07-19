@@ -10,10 +10,9 @@
 // directly, not through the FTXUI UI layer.
 
 #include "client.h"
-#include "relay_server.h"
-
 #include "document.h"
 #include "op_buffer.h"
+#include "relay_server.h"
 
 #include <asio/executor_work_guard.hpp>
 #include <asio/io_context.hpp>
@@ -64,8 +63,9 @@ private:
 // Returns whether `pred()` ended up true. `drainAll` should drain every
 // peer's ManualUiQueue once per call.
 template <typename DrainFn, typename Pred>
-bool poll_until(DrainFn drainAll, Pred pred,
-                 std::chrono::milliseconds timeout = std::chrono::seconds(10)) {
+bool poll_until(DrainFn drainAll,
+                Pred pred,
+                std::chrono::milliseconds timeout = std::chrono::seconds(10)) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     for (;;) {
         drainAll();

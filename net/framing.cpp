@@ -17,8 +17,9 @@ asio::awaitable<std::expected<FrameBody, ProtocolError>> readFrame(tcp::socket& 
 
     std::uint32_t length = 0;
     for (int i = 0; i < 4; ++i) {
-        length |= static_cast<std::uint32_t>(static_cast<std::uint8_t>(lenBytes[static_cast<size_t>(i)]))
-                  << (8 * i);
+        length |=
+            static_cast<std::uint32_t>(static_cast<std::uint8_t>(lenBytes[static_cast<size_t>(i)]))
+            << (8 * i);
     }
 
     if (length == 0) {

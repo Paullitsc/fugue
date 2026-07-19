@@ -138,8 +138,7 @@ TEST_CASE("CrdtText: applyRemote applies an in-order remote delete and reports t
     CHECK(text.str() == "ho");
 }
 
-TEST_CASE("CrdtText: applyRemote defers a causally-blocked op and returns nullopt",
-          "[crdt_text]") {
+TEST_CASE("CrdtText: applyRemote defers a causally-blocked op and returns nullopt", "[crdt_text]") {
     crdt::Document source(kRemote);
     crdt::Op op1 = source.localInsert(0, "a");
     crdt::Op op2 = source.localInsert(1, "b");

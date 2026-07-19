@@ -61,8 +61,8 @@ struct SocketPair {
             ctx,
             [&]() -> awaitable<void> {
                 tcp::resolver resolver(ctx);
-                auto endpoints = co_await resolver.async_resolve("127.0.0.1", std::to_string(port),
-                                                                   use_awaitable);
+                auto endpoints = co_await resolver.async_resolve(
+                    "127.0.0.1", std::to_string(port), use_awaitable);
                 co_await asio::async_connect(b, endpoints, use_awaitable);
                 connected = true;
             },
@@ -85,21 +85,18 @@ struct SocketPair {
 
 } // namespace
 
-TEST_CASE("readFrame reassembles a frame delivered across many partial writes",
-          "[net][framing]") {
+TEST_CASE("readFrame reassembles a frame delivered across many partial writes", "[net][framing]") {
     SocketPair sp;
 
-    const auto controlBody =
-        net::encodeControl(net::ControlMessage{net::Hello{.docName = "d", .clientName = "c", .agentId = 7}});
+    const auto controlBody = net::encodeControl(
+        net::ControlMessage{net::Hello{.docName = "d", .clientName = "c", .agentId = 7}});
     const std::vector<std::byte> frame = net::encodeFrame(net::TopType::Control, controlBody);
     REQUIRE(frame.size() > 8); // make sure we actually have enough bytes to dribble out.
 
     std::optional<std::expected<net::FrameBody, net::ProtocolError>> result;
     co_spawn(
         sp.ctx,
-        [&]() -> awaitable<void> {
-            result = co_await net::readFrame(sp.a);
-        },
+        [&]() -> awaitable<void> { result = co_await net::readFrame(sp.a); },
         asio::detached);
 
     // Write the frame ONE BYTE AT A TIME on the other end, running the
@@ -132,17 +129,15 @@ TEST_CASE("readFrame rejects a length prefix beyond kMaxFrameSize without hangin
     std::optional<std::expected<net::FrameBody, net::ProtocolError>> result;
     co_spawn(
         sp.ctx,
-        [&]() -> awaitable<void> {
-            result = co_await net::readFrame(sp.a);
-        },
+        [&]() -> awaitable<void> { result = co_await net::readFrame(sp.a); },
         asio::detached);
 
     // A hostile 4-byte length prefix claiming ~4 GiB, followed by nothing
     // else -- readFrame must reject this from the length alone, WITHOUT
     // trying to read anywhere near that many bytes (which would hang
     // forever waiting for bytes that will never arrive).
-    std::array<std::byte, 4> hostileLen{std::byte{0xFF}, std::byte{0xFF}, std::byte{0xFF},
-                                         std::byte{0xFF}};
+    std::array<std::byte, 4> hostileLen{
+        std::byte{0xFF}, std::byte{0xFF}, std::byte{0xFF}, std::byte{0xFF}};
     co_spawn(
         sp.ctx,
         [&]() -> awaitable<void> {
@@ -199,9 +194,9 @@ TEST_CASE("encodeFrame/decodeFrameContents malformed-body cases never crash", "[
     // net/fuzz_frame.cpp's randomized coverage with a few
     // deliberately-chosen edge cases as a fast, deterministic regression.
     const std::vector<std::vector<std::byte>> malformed = {
-        {},                                                       // empty.
-        {std::byte{0xFF}},                                        // bad top type.
-        {static_cast<std::byte>(net::TopType::Control)},           // control body with no sub-tag.
+        {},                                                         // empty.
+        {std::byte{0xFF}},                                          // bad top type.
+        {static_cast<std::byte>(net::TopType::Control)},            // control body with no sub-tag.
         {static_cast<std::byte>(net::TopType::Sync), std::byte{9}}, // bad sync sub-type.
     };
     for (const auto& body : malformed) {

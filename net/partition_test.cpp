@@ -77,8 +77,8 @@ TEST_CASE("partition: offline edits on both sides converge on reconnect", "[net]
     // ---- Reconnect: a fresh connection, same agent id, full re-handshake. ----
     b.connect(server.port(), "doc-partition", "b");
     REQUIRE(poll_until([&] { drain_all(both); }, [&] { return all_online(both); }));
-    REQUIRE(poll_until([&] { drain_all(both); }, [&] { return all_converged(both); },
-                        std::chrono::seconds(15)));
+    REQUIRE(poll_until(
+        [&] { drain_all(both); }, [&] { return all_converged(both); }, std::chrono::seconds(15)));
 
     const std::string converged = a.text();
     INFO("converged text: " << converged);

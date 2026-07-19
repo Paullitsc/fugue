@@ -13,10 +13,9 @@
 // (connection) strand afterward. A separate, single "registry" strand
 // guards the docName -> Room map itself (only touched at first-join time).
 
-#include "protocol.h"
-
 #include "document.h"
 #include "op_buffer.h"
+#include "protocol.h"
 
 #include <asio/any_io_executor.hpp>
 #include <asio/awaitable.hpp>
@@ -75,22 +74,22 @@ private:
         std::string roomInfo; // set when ok.
     };
     asio::awaitable<JoinOutcome> joinRoomOnStrand(std::shared_ptr<Room> room,
-                                                   std::shared_ptr<Session> session);
+                                                  std::shared_ptr<Session> session);
     asio::awaitable<void> leaveRoomOnStrand(std::shared_ptr<Room> room,
-                                             std::shared_ptr<Session> session);
+                                            std::shared_ptr<Session> session);
     struct SyncReply {
         std::vector<crdt::Op> missingFromClient; // -> SyncStep2 to send back.
-        crdt::StateVector serverStateVector;      // -> our own SyncStep1 to send back.
+        crdt::StateVector serverStateVector;     // -> our own SyncStep1 to send back.
     };
     asio::awaitable<SyncReply> handleSyncStep1OnStrand(std::shared_ptr<Room> room,
-                                                        crdt::StateVector clientStateVector);
+                                                       crdt::StateVector clientStateVector);
     // Applies `ops` to the room document and broadcasts an Update to every
     // OTHER member. A member whose bounded outbound queue is already full
     // gets its socket force-closed (backpressure policy: drop a slow
     // reader rather than stall the room -- see docs/WIRE_FORMAT.md).
     asio::awaitable<void> applyAndBroadcastOnStrand(std::shared_ptr<Room> room,
-                                                     std::shared_ptr<Session> from,
-                                                     std::vector<crdt::Op> ops);
+                                                    std::shared_ptr<Session> from,
+                                                    std::vector<crdt::Op> ops);
 
     asio::io_context& ctx_;
     asio::strand<asio::any_io_executor> registryStrand_;

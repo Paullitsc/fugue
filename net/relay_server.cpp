@@ -29,8 +29,11 @@ constexpr std::size_t kOutboxCapacity = 256;
 } // namespace
 
 struct RelayServer::Session : std::enable_shared_from_this<Session> {
-    Session(tcp::socket sock, asio::strand<asio::any_io_executor> strand, asio::any_io_executor channelEx)
-        : socket(std::move(sock)), connStrand(std::move(strand)), outbox(channelEx, kOutboxCapacity) {}
+    Session(tcp::socket sock,
+            asio::strand<asio::any_io_executor> strand,
+            asio::any_io_executor channelEx)
+        : socket(std::move(sock)), connStrand(std::move(strand)),
+          outbox(channelEx, kOutboxCapacity) {}
 
     tcp::socket socket;
     asio::strand<asio::any_io_executor> connStrand;
@@ -49,7 +52,7 @@ struct RelayServer::Room {
     asio::strand<asio::any_io_executor> strand;
     crdt::Document doc;
     crdt::OpBuffer buf;
-    std::vector<std::shared_ptr<Session>> members;   // strand-guarded.
+    std::vector<std::shared_ptr<Session>> members;    // strand-guarded.
     std::unordered_set<crdt::AgentId> activeAgentIds; // strand-guarded.
     std::string docName;
 };
@@ -112,7 +115,8 @@ awaitable<void> RelayServer::runSession(std::shared_ptr<Session> session) {
         // ---- Handshake: expect Hello first. ----
         auto firstFrame = co_await readFrame(session->socket);
         if (!firstFrame) {
-            std::fprintf(stderr, "[relay] handshake failed: malformed frame (%s)\n",
+            std::fprintf(stderr,
+                         "[relay] handshake failed: malformed frame (%s)\n",
                          std::string(toString(firstFrame.error())).c_str());
             session->outbox.close();
             co_return;
@@ -125,22 +129,25 @@ awaitable<void> RelayServer::runSession(std::shared_ptr<Session> session) {
             co_return;
         }
         if (hello->protocolVersion != kProtocolVersion) {
-            co_await writeFrame(session->socket, TopType::Control,
-                                 encodeControl(ControlMessage{
-                                     Reject{.reason = "unsupported protocol version"}}));
+            co_await writeFrame(
+                session->socket,
+                TopType::Control,
+                encodeControl(ControlMessage{Reject{.reason = "unsupported protocol version"}}));
             session->outbox.close();
             co_return;
         }
         if (hello->docName.empty()) {
             co_await writeFrame(
-                session->socket, TopType::Control,
+                session->socket,
+                TopType::Control,
                 encodeControl(ControlMessage{Reject{.reason = "docName must not be empty"}}));
             session->outbox.close();
             co_return;
         }
         if (hello->agentId == kServerAgentId) {
             co_await writeFrame(
-                session->socket, TopType::Control,
+                session->socket,
+                TopType::Control,
                 encodeControl(ControlMessage{Reject{.reason = "agent id 0 is reserved"}}));
             session->outbox.close();
             co_return;
@@ -156,27 +163,32 @@ awaitable<void> RelayServer::runSession(std::shared_ptr<Session> session) {
         JoinOutcome outcome =
             co_await co_spawn(room->strand, joinRoomOnStrand(room, session), use_awaitable);
         if (!outcome.ok) {
-            co_await writeFrame(
-                session->socket, TopType::Control,
-                encodeControl(ControlMessage{Reject{.reason = outcome.reason}}));
+            co_await writeFrame(session->socket,
+                                TopType::Control,
+                                encodeControl(ControlMessage{Reject{.reason = outcome.reason}}));
             session->outbox.close();
             co_return;
         }
         joined = true;
 
-        co_await writeFrame(session->socket, TopType::Control,
-                             encodeControl(ControlMessage{Welcome{
-                                 .agentId = session->agentId, .roomInfo = outcome.roomInfo}}));
+        co_await writeFrame(session->socket,
+                            TopType::Control,
+                            encodeControl(ControlMessage{Welcome{.agentId = session->agentId,
+                                                                 .roomInfo = outcome.roomInfo}}));
 
-        std::fprintf(stderr, "[relay] join: doc=%s agent=%llu name=%s (%s)\n",
-                     session->docName.c_str(), static_cast<unsigned long long>(session->agentId),
-                     session->clientName.c_str(), outcome.roomInfo.c_str());
+        std::fprintf(stderr,
+                     "[relay] join: doc=%s agent=%llu name=%s (%s)\n",
+                     session->docName.c_str(),
+                     static_cast<unsigned long long>(session->agentId),
+                     session->clientName.c_str(),
+                     outcome.roomInfo.c_str());
 
         // ---- Message pump. ----
         for (;;) {
             auto frame = co_await readFrame(session->socket);
             if (!frame) {
-                std::fprintf(stderr, "[relay] agent %llu: malformed frame (%s), dropping\n",
+                std::fprintf(stderr,
+                             "[relay] agent %llu: malformed frame (%s), dropping\n",
                              static_cast<unsigned long long>(session->agentId),
                              std::string(toString(frame.error())).c_str());
                 break;
@@ -190,23 +202,26 @@ awaitable<void> RelayServer::runSession(std::shared_ptr<Session> session) {
                     // get pulled back by the client's own follow-up
                     // SyncStep2, since the client would never learn what
                     // the server is missing.
-                    SyncReply reply = co_await co_spawn(
-                        room->strand, handleSyncStep1OnStrand(room, step1->stateVector),
-                        use_awaitable);
+                    SyncReply reply =
+                        co_await co_spawn(room->strand,
+                                          handleSyncStep1OnStrand(room, step1->stateVector),
+                                          use_awaitable);
                     co_await writeFrame(
-                        session->socket, TopType::Sync,
+                        session->socket,
+                        TopType::Sync,
                         encodeSync(SyncMessage{SyncStep2{.ops = reply.missingFromClient}}));
                     co_await writeFrame(
-                        session->socket, TopType::Sync,
+                        session->socket,
+                        TopType::Sync,
                         encodeSync(SyncMessage{SyncStep1{.stateVector = reply.serverStateVector}}));
                 } else if (auto* step2 = std::get_if<SyncStep2>(sync)) {
                     co_await co_spawn(room->strand,
-                                       applyAndBroadcastOnStrand(room, session, step2->ops),
-                                       use_awaitable);
+                                      applyAndBroadcastOnStrand(room, session, step2->ops),
+                                      use_awaitable);
                 } else if (auto* update = std::get_if<Update>(sync)) {
                     co_await co_spawn(room->strand,
-                                       applyAndBroadcastOnStrand(room, session, update->ops),
-                                       use_awaitable);
+                                      applyAndBroadcastOnStrand(room, session, update->ops),
+                                      use_awaitable);
                 }
             }
             // A repeated Control message after handshake, or a
@@ -221,10 +236,12 @@ awaitable<void> RelayServer::runSession(std::shared_ptr<Session> session) {
     }
 
     if (joined) {
-        co_await co_spawn(session->room->strand, leaveRoomOnStrand(session->room, session),
-                           use_awaitable);
-        std::fprintf(stderr, "[relay] leave: doc=%s agent=%llu name=%s\n",
-                     session->docName.c_str(), static_cast<unsigned long long>(session->agentId),
+        co_await co_spawn(
+            session->room->strand, leaveRoomOnStrand(session->room, session), use_awaitable);
+        std::fprintf(stderr,
+                     "[relay] leave: doc=%s agent=%llu name=%s\n",
+                     session->docName.c_str(),
+                     static_cast<unsigned long long>(session->agentId),
                      session->clientName.c_str());
     }
     session->outbox.close();
@@ -249,13 +266,13 @@ awaitable<std::shared_ptr<RelayServer::Room>> RelayServer::findOrCreateRoom(std:
         use_awaitable);
 }
 
-awaitable<RelayServer::JoinOutcome> RelayServer::joinRoomOnStrand(std::shared_ptr<Room> room,
-                                                                   std::shared_ptr<Session> session) {
+awaitable<RelayServer::JoinOutcome>
+RelayServer::joinRoomOnStrand(std::shared_ptr<Room> room, std::shared_ptr<Session> session) {
     if (room->activeAgentIds.contains(session->agentId)) {
         co_return JoinOutcome{
             .ok = false,
             .reason = "agent id already active in this room (astronomically unlikely random-id "
-                       "collision, or a duplicate connection) -- reconnect will pick a new one",
+                      "collision, or a duplicate connection) -- reconnect will pick a new one",
         };
     }
     room->activeAgentIds.insert(session->agentId);
@@ -267,14 +284,15 @@ awaitable<RelayServer::JoinOutcome> RelayServer::joinRoomOnStrand(std::shared_pt
 }
 
 awaitable<void> RelayServer::leaveRoomOnStrand(std::shared_ptr<Room> room,
-                                                std::shared_ptr<Session> session) {
+                                               std::shared_ptr<Session> session) {
     room->activeAgentIds.erase(session->agentId);
     std::erase(room->members, session);
     co_return;
 }
 
 awaitable<RelayServer::SyncReply>
-RelayServer::handleSyncStep1OnStrand(std::shared_ptr<Room> room, crdt::StateVector clientStateVector) {
+RelayServer::handleSyncStep1OnStrand(std::shared_ptr<Room> room,
+                                     crdt::StateVector clientStateVector) {
     co_return SyncReply{
         .missingFromClient = room->doc.diffSince(clientStateVector),
         .serverStateVector = room->doc.stateVector(),
@@ -282,8 +300,8 @@ RelayServer::handleSyncStep1OnStrand(std::shared_ptr<Room> room, crdt::StateVect
 }
 
 awaitable<void> RelayServer::applyAndBroadcastOnStrand(std::shared_ptr<Room> room,
-                                                        std::shared_ptr<Session> from,
-                                                        std::vector<crdt::Op> ops) {
+                                                       std::shared_ptr<Session> from,
+                                                       std::vector<crdt::Op> ops) {
     for (const crdt::Op& op : ops)
         room->buf.apply(op);
     if (ops.empty())
@@ -306,8 +324,11 @@ awaitable<void> RelayServer::applyAndBroadcastOnStrand(std::shared_ptr<Room> roo
         std::error_code ec;
         member->socket.close(ec);
     }
-    std::fprintf(stderr, "[relay] doc=%s: relayed %zu op(s) from agent %llu to %zu member(s)\n",
-                 room->docName.c_str(), ops.size(), static_cast<unsigned long long>(from->agentId),
+    std::fprintf(stderr,
+                 "[relay] doc=%s: relayed %zu op(s) from agent %llu to %zu member(s)\n",
+                 room->docName.c_str(),
+                 ops.size(),
+                 static_cast<unsigned long long>(from->agentId),
                  room->members.size() > 0 ? room->members.size() - 1 : 0);
     co_return;
 }
