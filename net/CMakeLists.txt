@@ -7,6 +7,7 @@ add_library(net_proto STATIC
     echo.cpp
     protocol.cpp
     awareness.cpp
+    suggestion.cpp
     framing.cpp
     relay_server.cpp
     client.cpp
@@ -31,6 +32,8 @@ add_executable(net_tests
     protocol_test.cpp
     awareness_test.cpp
     awareness_relay_test.cpp
+    suggestion_test.cpp
+    suggestion_relay_test.cpp
     framing_test.cpp
     loopback_test.cpp
     partition_test.cpp

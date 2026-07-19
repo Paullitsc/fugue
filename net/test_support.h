@@ -219,6 +219,16 @@ public:
         return roomInfo_;
     }
 
+    // Phase 5 suggestions -- same mirroring principle: sendSuggestion()
+    // forwards straight to the real net::Client, and suggestions() exposes
+    // whatever's accumulated in a plain SuggestionTable after drain().
+    void sendSuggestion(SuggestionMessage msg) {
+        client_->sendSuggestion(std::move(msg));
+    }
+    [[nodiscard]] const SuggestionTable& suggestions() const {
+        return suggestions_;
+    }
+
 private:
     // Shared by both constructors -- doc_/buf_ are already fully
     // constructed (via the member-init list) by the time this runs, so it
@@ -248,6 +258,13 @@ private:
             colorIndex_ = colorIndex;
             roomInfo_ = std::move(roomInfo);
         };
+        // Phase 5: merge incoming Suggestion-protocol messages into a plain
+        // SuggestionTable -- the same real component editor/ and agent/
+        // both use, exercised here over a real socket (net/suggestion_test.cpp
+        // already covers the table's own logic in isolation).
+        callbacks.onSuggestion = [this](const SuggestionMessage& msg) {
+            suggestions_.receive(msg);
+        };
         client_ = std::make_unique<Client>(uiQueue_.poster(), doc_.agent(), std::move(callbacks));
     }
 
@@ -259,6 +276,7 @@ private:
     AwarenessTable awareness_;
     std::uint8_t colorIndex_ = 0;
     std::string roomInfo_;
+    SuggestionTable suggestions_;
 };
 
 } // namespace net::test

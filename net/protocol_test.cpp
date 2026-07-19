@@ -159,15 +159,19 @@ TEST_CASE("decodeFrameContents dispatches Sync and Control correctly", "[protoco
     }
 }
 
-TEST_CASE("decodeFrameContents treats Suggestion as reserved raw bytes", "[protocol][frame]") {
-    std::vector<std::byte> bytes{
-        static_cast<std::byte>(TopType::Suggestion), std::byte{1}, std::byte{2}, std::byte{3}};
+TEST_CASE("decodeFrameContents dispatches Suggestion to a real SuggestionMessage",
+          "[protocol][frame]") {
+    const Withdraw withdraw{.suggestionId = 42, .agentClientId = 7};
+    const auto body = encodeSuggestion(SuggestionMessage{withdraw});
+    std::vector<std::byte> bytes{static_cast<std::byte>(TopType::Suggestion)};
+    bytes.insert(bytes.end(), body.begin(), body.end());
+
     const auto decoded = decodeFrameContents(bytes);
     REQUIRE(decoded.has_value());
-    REQUIRE(std::holds_alternative<RawReserved>(*decoded));
-    const auto& raw = std::get<RawReserved>(*decoded);
-    CHECK(raw.type == TopType::Suggestion);
-    CHECK(raw.body.size() == 3);
+    REQUIRE(std::holds_alternative<SuggestionMessage>(*decoded));
+    const auto& msg = std::get<SuggestionMessage>(*decoded);
+    REQUIRE(std::holds_alternative<Withdraw>(msg));
+    CHECK(std::get<Withdraw>(msg) == withdraw);
 }
 
 TEST_CASE("decodeFrameContents dispatches Awareness to a real AwarenessMessage",

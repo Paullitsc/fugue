@@ -28,6 +28,7 @@
 
 #include "awareness.h"
 #include "protocol.h"
+#include "suggestion.h"
 
 #include <asio/awaitable.hpp>
 #include <asio/io_context.hpp>
@@ -88,6 +89,14 @@ public:
         // outgoing AwarenessState. Invoked on the UI thread once per
         // (re)connection, before onStateChange(Online, ...).
         std::function<void(std::uint8_t colorIndex, std::string roomInfo)> onWelcome;
+
+        // Phase 5: a Suggestion-protocol message (Propose/Withdraw/Resolved)
+        // arrived -- delivered verbatim, same "dumb transport" role
+        // onAwareness/onRemoteOps play for their own message types. This
+        // Client does not track suggestion lifecycle itself (that is
+        // net::SuggestionTable's job, suggestion.h); callers feed whatever
+        // arrives into their own table. Invoked on the UI thread.
+        std::function<void(const SuggestionMessage&)> onSuggestion;
     };
 
     // Safe to call from any thread; must eventually invoke the given
@@ -143,6 +152,16 @@ public:
     // exactly what makes that safe against a fast typist flooding the
     // room.
     void sendAwareness(AwarenessState state);
+
+    // Phase 5: best-effort send of one Suggestion-protocol message
+    // (Propose/Withdraw/Resolved) -- same "logged locally first, wire
+    // delivery is best-effort" policy as sendOp/sendAwareness. Unlike Sync,
+    // there is no diffSince()-based catch-up for a dropped Suggestion frame
+    // (suggestions are ephemeral, not CRDT state -- see net/suggestion.h);
+    // a Propose lost to a momentarily-full/offline connection simply never
+    // reaches that peer, mirroring Awareness's own accepted trade-off. Safe
+    // to call from the UI thread (the only thread that should call it).
+    void sendSuggestion(SuggestionMessage msg);
 
     // Lock-free snapshot of the current connection state -- a convenience
     // for code (e.g. tests) that wants to poll rather than wire up
