@@ -32,14 +32,14 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
 - [x] Bench harness: automerge-perf trace fetch + replay benchmark (before/after numbers recorded)
 - [x] Thousands of randomized trials passing, zero divergence, ASan/UBSan green
 
-## Phase 3 — Networking & delta sync
-- [ ] docs/WIRE_FORMAT.md written; varint + framing lib with fuzz targets
-- [ ] Relay server: rooms, headless replica per doc, broadcast
-- [ ] Client transport: connect, hello, SyncStep1/2, live Update stream
-- [ ] Reconnect with backoff; offline edits converge on reconnect
-- [ ] Editor integrated: CRDT replaces gap buffer as the document source
-- [ ] Two-machine live editing demo works; partition test converges
-- [ ] TSan CI job green for net/
+## Phase 3 — Networking & delta sync — DONE (2026-07-18)
+- [x] docs/WIRE_FORMAT.md written; varint + framing lib with fuzz targets
+- [x] Relay server: rooms, headless replica per doc, broadcast
+- [x] Client transport: connect, hello, SyncStep1/2, live Update stream
+- [x] Reconnect with backoff; offline edits converge on reconnect
+- [x] Editor integrated: CRDT replaces gap buffer as the document source
+- [x] Two-machine live editing demo works; partition test converges
+- [x] TSan CI job green for net/
 
 ## Phase 4 — Presence + persistence + polish
 - [ ] Awareness protocol: LWW entries, heartbeat, 30 s timeout
@@ -63,7 +63,21 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
 - [ ] README technical narrative complete; resume bullets filled with real numbers
 
 ## Contract changes
-(none yet)
+- 2026-07-18 (Phase 3): agent-id assignment diverges from `phase-3-network.md`
+  §3.1's sketch ("server assigns unique agent ids on join, monotonic per
+  room"). Implemented instead: the **client** generates a random 64-bit
+  `AgentId` before any network I/O (required so the editor can start
+  offline-first — a `Document` needs an agent id before it can be edited,
+  and the user may never connect at all in a session); the server only does
+  **collision detection** per room (`Reject` + reconnect-with-a-new-id on a
+  clash), not assignment. Ids are not persisted or monotonic. This is
+  **not** a change to the frozen `Id`/`Item`/`Document` contract below (that
+  contract only fixes `AgentId`'s type, not how one is chosen) — full
+  rationale and the alternative considered in `docs/WIRE_FORMAT.md` §7.
+  Also: no dedicated per-frame version byte exists; `protocolVersion` is a
+  varint field inside `Hello`, negotiated once per connection (see
+  `docs/WIRE_FORMAT.md` §8). Everything else in the wire-protocol sketch
+  (frame shape, topType/Sync numbering) matches as originally specified.
 
 ## Log
 - 2026-07-17: Plans authored from research blueprint.
@@ -208,3 +222,64 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
   halt.
   **Phase 2 is now fully complete, all Stages A-D.** These are real numbers ready to drop into the
   Phase 6 README/resume bullets as-is.
+- 2026-07-18: Phase 3 (networking & delta sync) built by a subagent in an isolated git worktree,
+  starting from a **stale worktree left by a session that was interrupted mid-task** (its process
+  had died — dead PID, stale lock) after already landing 9 commits of real work (protocol,
+  relay server, client transport, editor integration) plus one more logical commit's worth of
+  uncommitted changes wiring networked mode into `main()`. This session found that worktree,
+  confirmed the prior work already built clean and passed 122/122 tests under `debug`, then
+  resumed it in place (same worktree, same branch — not a fresh restart) to finish the remaining
+  Definition-of-Done items, and finally merged and independently re-verified everything before
+  updating this file. **Net effect: 12 commits total on the branch, merged to main with zero
+  conflicts.**
+  **`net/`:** `protocol.{h,cpp}` (pure parsing, zero `asio` dependency — directly fuzzable) +
+  `framing.{h,cpp}` (coroutine length-prefix read/write loop over a real socket) implement the
+  frame format, varints (reusing `crdt::putVarint`/`getVarint` as-is), and every `Control`/`Sync`
+  message. `relay_server.{h,cpp}` hosts one headless `Document` per room behind a per-room strand,
+  performs the y-protocols-style sync handshake (client-initiated `SyncStep1`, server replies
+  `SyncStep2` **and its own `SyncStep1`** — the "classic bug" of omitting that second message,
+  called out in the phase file's pitfalls, is explicitly guarded and commented at the call site),
+  and broadcasts live `Update`s with per-session bounded outbound queues (capacity 256; a slow
+  reader's socket is force-closed rather than stalling the room). `client.{h,cpp}` runs its own
+  io_context on a background thread, hands remote ops off to the UI thread through a queue (never
+  touches the `Document` from the network thread), and reconnects with exponential backoff
+  (0.5 s → 30 s cap, ~25% jitter, resets on any successful connection) re-running the full
+  handshake from scratch every time — correctness relies entirely on `diffSince()`, not on any
+  "resume" state.
+  **`editor/`:** `CrdtText` implements the Phase 1 `TextBuffer` interface over `crdt::Document`
+  (the seam anticipated in the Phase 1 log entry held up — no `TextBuffer` interface changes were
+  needed). `cursor_adjust.{h,cpp}` is the one place remote-edit cursor adjustment happens (three
+  BEFORE-the-edit-coordinates regions: edit at/after cursor → no move; edit entirely before →
+  shift by net length delta; edit straddles cursor's old position → clamp to `editPos`), kept out
+  of `EditorComponentBase` and unit-tested in isolation per the phase file's explicit ask.
+  `main.cpp` gained a `--connect HOST:PORT [--doc NAME] [--as NAME]` flag; standalone mode
+  (`run_standalone`) is byte-for-byte the old Phase 1 path, untouched.
+  **CONTRACT CHANGE (see above):** agent-id assignment is client-chosen (random 64-bit) with
+  server-side collision detection, not server-assigned/monotonic as `phase-3-network.md` sketched
+  — driven by the local-first requirement that a `Document` (and therefore an agent id) must exist
+  before any handshake can occur, since a user may never connect to a server in a given session.
+  Does not touch the frozen `Id`/`Item`/`Document` contract itself. Also no dedicated per-frame
+  version byte — `protocolVersion` lives inside `Hello` as a varint field instead. Full rationale
+  in `docs/WIRE_FORMAT.md` §7-8.
+  **Testing, independently re-verified by this orchestrating session with a from-scratch
+  `rm -rf build` under all three presets (not just trusting the subagent's numbers):** debug —
+  122/122 tests passed. `asan-ubsan` — 122/122 tests passed, zero ASan/UBSan findings. `tsan` —
+  **122/122 tests passed, zero ThreadSanitizer reports** — the flagship requirement for this phase,
+  covering the loopback multi-client convergence tests and the automated partition/reconnect test
+  under real concurrency (io_context background thread, per-room strand, UI hand-off queue). No
+  TSan-driven code fixes were needed this round; the prior (interrupted) session's UAF and
+  `Client::stop()` fixes already covered the real races. `net/fuzz_frame.cpp` (libFuzzer, standalone
+  — same pattern as Phase 2's decode fuzzer, not wired into default ctest; needed Homebrew LLVM's
+  libFuzzer runtime since AppleClang doesn't ship one) ran 13.8M execs in 60s, zero crashes.
+  clang-format was **not** clean on the prior session's already-committed net/ and editor/ files
+  (17 files failed `--dry-run --Werror`, the same check CI runs) — fixed as its own whitespace-only
+  commit, verified 122/122 both before and after.
+  **Two-process demo:** run for real over actual `127.0.0.1` sockets, not the in-process test
+  harness — `net/relay_server_main` as a real background process plus two separate `editor/editor`
+  TUI processes (driven via `tmux send-keys`/`capture-pane`), verified live bidirectional
+  convergence, then the partition scenario end-to-end: killed the relay server (both clients showed
+  `[offline: reconnecting in N.Ns]` with visibly growing backoff), kept editing on both sides while
+  disconnected, restarted the server, both reconnected automatically and converged to byte-identical
+  text on both processes.
+  **Phase 3 is now fully complete.** Next up per `plans/OVERVIEW.md`: Phase 4 (presence/awareness +
+  persistence), which depends on this phase and can now start.
