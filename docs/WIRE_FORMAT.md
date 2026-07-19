@@ -3,15 +3,17 @@
 Authoritative reference for the TCP protocol spoken between `editor`
 (`net::Client`, `net/client.{h,cpp}`) and the relay server (`net::RelayServer`,
 `net/relay_server.{h,cpp}`). Parsing/encoding lives in `net/protocol.{h,cpp}`
-(pure, no I/O — directly fuzzable, see "Fuzzing" below); the coroutine socket
-plumbing on top of it lives in `net/framing.{h,cpp}`.
+and `net/awareness.{h,cpp}` (both pure, no I/O — directly fuzzable, see
+"Fuzzing" below); the coroutine socket plumbing on top of them lives in
+`net/framing.{h,cpp}`.
 
 This document describes the **implementation as it actually exists**, not
-the plan's original sketch. Two points below diverge from
-`plans/phase-3-network.md` §3.1/§OVERVIEW.md's wire-protocol contract; each
-is called out explicitly where it occurs, with the reason. Everything else
-(frame shape, varint convention, `Sync` sub-type numbering) matches the plan
-as written.
+the plan's original sketch. Several points below diverge from
+`plans/phase-3-network.md`/`plans/phase-4-presence-persistence.md`/
+`plans/OVERVIEW.md`'s wire-protocol contract; each is called out explicitly
+where it occurs, with the reason. Everything else (frame shape, varint
+convention, `Sync`/`Awareness` sub-type numbering) matches the plans as
+written.
 
 ## 1. Transport & framing
 
@@ -72,7 +74,7 @@ prefix) are **unsigned LEB128 varints** (`crdt::putVarint`/`getVarint`,
   `UnexpectedEof`, not UB.
 
 Other primitives built on varints, all reused verbatim from
-`crdt/encode.{h,cpp}` by `net/protocol.cpp`:
+`crdt/encode.{h,cpp}` by `net/protocol.cpp` and `net/awareness.cpp`:
 
 | Type | Layout |
 |---|---|
@@ -83,7 +85,8 @@ Other primitives built on varints, all reused verbatim from
 A claimed length/count that exceeds the number of bytes actually remaining
 in the input is rejected as `UnexpectedEof` rather than looping or
 allocating an unbounded amount — this rule applies uniformly to
-`getBytes`, op-list counts, and state-vector entry counts.
+`getBytes`, op-list counts, state-vector entry counts, and awareness
+entry-list counts.
 
 ## 3. `Op` encoding
 
@@ -137,24 +140,33 @@ enum class TopType : uint8_t { Sync = 0, Awareness = 1, Control = 2, Suggestion 
 This numbering matches `plans/OVERVIEW.md`'s wire-protocol sketch exactly.
 
 - **`Sync` (0)** — see §5. Implemented.
-- **`Control` (2)** — see §6. Implemented.
-- **`Awareness` (1)** — reserved for Phase 4 presence, **not implemented**.
-  A frame with this `topType` is accepted and parsed as `RawReserved{type,
-  body}` (the body is captured as opaque bytes but never interpreted) and
-  then silently ignored by both the client and server message pumps. This
-  is deliberate forward-compatibility: a future peer that starts sending
-  `Awareness` frames does not get disconnected by an older build of either
-  side.
+- **`Awareness` (1)** — presence (Phase 4): remote cursors/selections and a
+  colored name per client. See §6. Implemented as of Phase 4; the frame
+  body is a real `net::AwarenessMessage` (`net/awareness.{h,cpp}`), not
+  `RawReserved`.
+- **`Control` (2)** — see §7. Implemented.
 - **`Suggestion` (3)** — reserved for Phase 5's AI-participant edit
-  proposals, **not implemented**. Same `RawReserved`/silently-ignored
-  treatment as `Awareness`.
+  proposals, **not implemented**. A frame with this `topType` is accepted
+  and parsed as `RawReserved{type, body}` (the body is captured as opaque
+  bytes but never interpreted) and then silently ignored by both the
+  client and server message pumps — deliberate forward-compatibility: a
+  future peer that starts sending `Suggestion` frames does not get
+  disconnected by an older build of either side. `Awareness` used to get
+  this same treatment before Phase 4 implemented it.
 - Any other `topType` byte value (4–255) is `ProtocolError::InvalidTag`.
 
 `net::decodeFrameContents` (`net/protocol.cpp`) is the single dispatch point
 for all of the above, and the exact function `net/fuzz_frame.cpp` fuzzes
-(§9) — it is also what `net/framing.cpp`'s `readFrame` calls once it has a
+(§13) — it is also what `net/framing.cpp`'s `readFrame` calls once it has a
 complete length-delimited frame off the socket, so the fuzzer and the real
-socket path share one code path for body parsing.
+socket path share one code path for body parsing. Dispatch for `Awareness`
+calls `net::decodeAwareness` (`net/awareness.cpp`) and wraps its
+`crdt::DecodeError` into `ProtocolError` via `fromDecodeError` — the same
+mapping every other decoder in this file goes through; `net/awareness.h`
+deliberately does not depend on `net/protocol.h` (it would be circular,
+since `protocol.h` includes `awareness.h` for the `FrameBody` variant), so
+its own codecs return `crdt::DecodeError` directly, matching
+`crdt/encode.h`'s own decoders.
 
 ## 5. `Sync` sub-messages (`topType = Sync`)
 
@@ -189,7 +201,7 @@ origin-agent runs).
 
 ### Sync handshake sequence
 
-Per connection, after the `Control` handshake (§6) completes:
+Per connection, after the `Control` handshake (§7) completes:
 
 ```
 client                                  server
@@ -228,7 +240,122 @@ seen through," not "our reply has been sent," let alone "acknowledged."
 Live `Update` frames after the handshake are applied on receipt
 (`onRemoteOps`/`applyAndBroadcastOnStrand`) with no further acknowledgment.
 
-## 6. `Control` sub-messages (`topType = Control`)
+## 6. `Awareness` sub-messages (`topType = Awareness`) — Phase 4
+
+Ephemeral presence (remote cursors/selections + a name + a color per
+client) — **deliberately not a CRDT**: a per-client last-write-wins
+register with a monotonic per-client clock and a wall-clock idle timeout.
+There is no delta sync (an entry is a handful of bytes; the whole entry is
+always sent) and no history — an accepted update simply REPLACES whatever
+was there for that `clientId`, it does not merge with it. This is the
+frozen schema from `plans/OVERVIEW.md`'s "Awareness state schema" section,
+implemented as specified; see `net/awareness.h`'s file-level comment for
+why an LWW register (not a CRDT) is the right tool here.
+
+An `Awareness` body is a flat list of entries, no sub-type byte (unlike
+`Sync`/`Control` — there's only one message shape):
+
+```
+varint(entryCount)
+repeated entryCount times:
+    varint(clientId)          // == crdt::AgentId; same identity space as Hello/Welcome's agentId.
+    varint(clock)              // monotonic per clientId, bumped on every send by that client.
+    tag: u8                     // 0x00 = offline (state below is absent), 0x01 = state follows.
+    [ if tag == 0x01:
+        name: bytes (§2)
+        colorIndex: u8
+        cursor:
+            anchor: Id? (§2)   // nullopt = END (see below).
+            head: Id? (§2)     // nullopt = END.
+    ]
+```
+
+- **`clientId`** is the same 64-bit id as `Hello.agentId`/`Welcome.agentId`
+  (§8) — awareness and the CRDT/handshake share one identity space, not a
+  separate one.
+- **`clock`** is a per-`clientId` monotonic counter (starts at 1 on a
+  client's first send this connection, incremented on every send after
+  that, including heartbeats — see below). It exists purely to resolve
+  "which of this client's own updates is newest" when frames can arrive
+  out of order relative to each other across relay hops; it is NOT a
+  causality mechanism the way `crdt::StateVector` is, and different
+  clients' clocks are never compared against each other.
+- **`tag = 0x00` ("offline")** is a distinct wire value from simply not
+  appearing in a message at all — it means "this client just went
+  offline," and a receiver that accepts it (i.e. its `clock` is newer than
+  whatever it already has for that `clientId`) removes the entry entirely
+  rather than storing a null state.
+- **`anchor`/`head`** are each either a `crdt::Id` (the id of the character
+  immediately to the RIGHT of that cursor endpoint, in document order) or
+  `nullopt`, which means **END** — the very end of the document (no
+  character to the right). `anchor == head` is a plain caret; `anchor !=
+  head` is a selection range. Cursors are anchored to CRDT char ids, not
+  byte offsets, because offsets shift under concurrent remote edits;
+  `crdt::resolveAnchorToVisibleIndex`/`visibleIndexToAnchor`
+  (`crdt/anchor.{h,cpp}`) convert between an id and a visible byte offset.
+  If the anchor character has been tombstoned (deleted) by the time a peer
+  resolves it, `resolveAnchorToVisibleIndex` falls forward to the nearest
+  still-live character (or END, if nothing live follows) — see that
+  function's own doc comment for the exact rule, and its unit tests for
+  the tombstoned-anchor case specifically.
+
+### LWW merge, timeout, and rate limiting
+
+Implemented by `net::AwarenessTable` (`net/awareness.h`), a pure (no I/O,
+no timers) presence table used by both `editor/network_bridge.cpp` and
+tests:
+
+- **Keep iff newer**: an incoming entry for `clientId` replaces whatever's
+  stored iff its `clock` is *strictly* greater than the stored one's (an
+  equal or older clock is dropped — a stale/replayed/duplicated frame).
+  The very first entry ever seen for a `clientId` is always accepted
+  regardless of its clock value.
+- **Timeout**: an entry not refreshed (received, whether or not its VALUE
+  changed) for `kAwarenessTimeout` = **30 s** is swept
+  (`AwarenessTable::sweepExpired`) — the y-protocols convention
+  `plans/OVERVIEW.md`'s schema section specifies.
+- **Heartbeat**: `net::Client` re-broadcasts its own last-known local state
+  every `kAwarenessHeartbeatInterval` = **15 s**, bumping the clock each
+  time, purely so a peer's 30 s timeout never fires just because the local
+  user is idle (not typing/moving the cursor), not disconnected. This
+  interval is a **provider default, not part of the frozen schema** —
+  `plans/OVERVIEW.md` doesn't pin a number, `plans/phase-4-presence-persistence.md`
+  suggests "~15 s" explicitly as "a provider default, not spec."
+- **Rate limiting**: local cursor/selection changes are coalesced to at
+  most one send per `kAwarenessMinSendInterval` = **50 ms** (≤ 20 msg/s).
+  `net::Client::sendAwareness` implements this as debouncing, not
+  queueing: a burst of calls within one interval only ever results in ONE
+  eventual send, carrying whatever the LATEST call's state was — earlier
+  calls in the burst are superseded, never buffered and sent later. This
+  is the "coalesce, don't queue" requirement `plans/phase-4-presence-persistence.md`'s
+  pitfalls list calls out (a fast typist must not flood the room).
+
+### Server relay and disconnect-null — **our extension beyond the plan**
+
+The relay server relays `Awareness` frames between room members exactly
+like it relays `Sync` `Update` frames (same bounded-outbound-queue
+backpressure policy, §10) via `RelayServer::broadcastAwarenessOnStrand`,
+but **never touches the room's `crdt::Document`/`OpBuffer`** doing so — see
+`net/relay_server.h`'s file-level comment and
+`plans/phase-4-presence-persistence.md`'s "awareness never touches
+Document state" acceptance criterion, which this structural separation
+(not just convention) satisfies.
+
+`plans/OVERVIEW.md`'s schema section only specifies the 30 s timeout for
+removing a stale entry. **This implementation additionally injects a
+synthesized `state = null` (tag `0x00`) entry for a session's `clientId`
+the moment that session's socket closes** (`RelayServer::leaveRoomOnStrand`),
+using `lastAwarenessClock + 1` (tracked per `Session`, the newest clock
+that client has ever sent) as the entry's clock — guaranteed strictly
+newer than anything that client sent, so peers' LWW merge always accepts
+it. This is **our own extension**, not in the plan's spec: it makes a
+departed peer's cursor disappear immediately instead of waiting out the
+full 30 s timeout, and is exactly what the acceptance criterion "closing
+one removes its cursor promptly (null on disconnect)" describes. A session
+that never broadcast any awareness state (`lastAwarenessClock == 0`) gets
+no synthesized message — nothing to null out.
+
+## 7. `Control` sub-messages (`topType = Control`)
 
 ```cpp
 enum class ControlType : uint8_t { Hello = 0, Welcome = 1, Reject = 2 };
@@ -242,11 +369,12 @@ first.
 Hello (client → server):                Welcome (server → client):
 ┌────────────────────────┐              ┌────────────────────────┐
 │ tag = 0x00               │              │ tag = 0x01               │
-│ protocolVersion: varint  │              │ agentId: varint (§7)      │
+│ protocolVersion: varint  │              │ agentId: varint (§8)      │
 │ docName: bytes (§2)       │              │ roomInfo: bytes (§2)       │
 │ clientName: bytes (§2)     │              │  (free-form, e.g.           │
-│ agentId: varint (§7)       │              │   "2 member(s)")             │
-└────────────────────────┘              └────────────────────────┘
+│ agentId: varint (§8)       │              │   "2 member(s)")             │
+└────────────────────────┘              │ colorIndex: u8 (Phase 4)      │
+                                        └────────────────────────┘
 
 Reject (server → client):
 ┌────────────────────────┐
@@ -255,22 +383,34 @@ Reject (server → client):
 └────────────────────────┘
 ```
 
+`Welcome.colorIndex` (**Phase 4 addition** to the `Welcome` shape — the
+struct itself is `net/`'s own implementation detail, not part of the
+`Id`/`Item`/`Document` Shared Contract, so extending it is not a contract
+change) is the presence color (`AwarenessState::colorIndex`, §6) this
+client should use for its own cursor — assigned server-side, round-robin
+over an 8-color palette (`net::kAwarenessPaletteSize`) by the client's
+position in `RelayServer::Room::members` at join time
+(`RelayServer::joinRoomOnStrand`), reused as members leave/rejoin. The
+actual 8 color VALUES are a rendering concern owned by `editor/palette.h`
+(kept out of `net/`, which only needs the palette's size to assign
+indices).
+
 The server closes the connection immediately after sending `Reject`
 (`session->outbox.close()` then the socket is closed once `runSession`
 unwinds). Reject is sent for:
 
 - `protocolVersion != kProtocolVersion` ("unsupported protocol version")
 - `docName` empty ("docName must not be empty")
-- `agentId == 0` ("agent id 0 is reserved") — see §7
+- `agentId == 0` ("agent id 0 is reserved") — see §8
 - `agentId` already active in the target room ("agent id already active in
-  this room ... reconnect will pick a new one") — see §7
+  this room ... reconnect will pick a new one") — see §8
 
 There is no re-Hello / renegotiation on an already-established connection:
 `Control` frames received after the handshake (other than the initial
 `Hello`) are silently ignored by the server's message pump, again for
 forward compatibility rather than being treated as a protocol violation.
 
-## 7. Agent-id assignment — **diverges from the plan**
+## 8. Agent-id assignment — **diverges from the plan**
 
 `plans/phase-3-network.md` §3.1 specifies: *"Agent-id assignment: server
 assigns unique agent ids on join (monotonic per room, persisted with the
@@ -280,7 +420,11 @@ this.** Instead:
 - The **client** generates a random 64-bit `agentId` (`std::random_device`
   seeding `std::mt19937_64`, see `editor::generate_random_agent_id()` in
   `editor/network_bridge.cpp`) **before any network I/O happens** and sends
-  it in `Hello.agentId`.
+  it in `Hello.agentId`. This happens exactly once per PROCESS launch
+  (`editor/main.cpp` calls it once in `run_collab`) — restarting the
+  editor process always picks a fresh id, even if `crdt::storage::load()`
+  (§12) restores a document previously authored under a different id (see
+  §12's own note on why the loader never resurrects an old id).
 - The **server does not assign or renumber it.** `Welcome.agentId` simply
   echoes back `Hello.agentId` unchanged.
 - The server's role is **collision detection**, not assignment: each room
@@ -297,10 +441,11 @@ this.** Instead:
   (`net::kServerAgentId`, `net/relay_server.h`) for the **server's own
   headless per-room replica** — no client may claim it; `Hello{agentId=0}`
   is rejected outright.
-- Ids are **not persisted** across server restarts (no room persistence
-  exists yet at all — that is explicitly Phase 4 scope) and are **not
+- Ids are **not persisted** across server restarts and are **not
   monotonic** — they are independent random 64-bit values, not a per-room
-  counter.
+  counter. (Phase 4 does now persist ROOM CONTENT across server restarts,
+  §12 — but not agent-id bookkeeping, which is per-connection/session
+  state, not document state.)
 
 **Why this diverges:** `crdt::Document`'s agent id is fixed at construction
 and is required before `Document::localInsert`/`localDelete` can be called.
@@ -326,41 +471,51 @@ description only, flagged here per that file's own instruction to
 "document OURS as authoritative in docs/WIRE_FORMAT.md" when the real
 implementation and the plan's sketch disagree.
 
-## 8. Protocol version
+## 9. Protocol version
 
 `kProtocolVersion = 1` (`net/protocol.h`). There is **no separate
 fixed-position "version byte"** anywhere in the frame — version negotiation
 happens exactly once per connection, as the `protocolVersion` varint field
-inside `Hello` (§6). The server compares it against its own
+inside `Hello` (§7). The server compares it against its own
 `kProtocolVersion` and sends `Reject` on any mismatch (no partial
 compatibility / version ranges — exact match only). There is currently
 only ever one version in existence, so this path is untested against a
 genuinely different version in practice, only against the "wrong value"
-case.
+case. Phase 4's `Awareness` implementation and `Welcome.colorIndex`
+addition did NOT bump this version — both are additive (a pre-Phase-4 peer
+simply never sends/expects them, per §4's forward-compatibility framing).
 
-## 9. Backpressure
+## 10. Backpressure
 
 Both peers use a bounded, per-connection outbound queue
 (`asio::experimental::concurrent_channel<void(std::error_code,
-std::vector<std::byte>)>`) feeding a dedicated writer coroutine:
+std::vector<std::byte>)>`) feeding a dedicated writer coroutine — this
+applies uniformly to `Sync` `Update` frames AND `Awareness` frames (both go
+through the same per-session/per-connection outbox and the same
+`RelayServer::broadcastFrameOnStrand` helper server-side):
 
 - **Server → client**, per session: capacity 256 frames
-  (`net::kOutboxCapacity`, `net/relay_server.cpp`). When
-  `applyAndBroadcastOnStrand` tries to broadcast an `Update` to a room
-  member whose queue is already full (`try_send` fails), that member's
-  **socket is force-closed** rather than blocking the broadcast for every
-  other member — a slow reader is dropped, not allowed to stall the room.
-  This is logged to stderr (`[relay] dropping agent <id>: outbound queue
-  overflow (backpressure)`).
+  (`net::kOutboxCapacity`, `net/relay_server.cpp`). When a broadcast (an
+  `Update` via `applyAndBroadcastOnStrand`, or an `Awareness` frame via
+  `broadcastAwarenessOnStrand`/the disconnect-null send in
+  `leaveRoomOnStrand`) tries to reach a room member whose queue is already
+  full (`try_send` fails), that member's **socket is force-closed** rather
+  than blocking the broadcast for every other member — a slow reader is
+  dropped, not allowed to stall the room. This is logged to stderr
+  (`[relay] dropping agent <id>: outbound queue overflow (backpressure)`).
 - **Client → server**: capacity 1024 frames (`net::kClientOutboxCapacity`,
-  `net/client.cpp`). `Client::sendOp`/`enqueueFrame` are best-effort:
-  `try_send` failing (queue full, or not currently connected at all) is
-  silently dropped, never blocks the caller. This is safe because the
-  outbound queue is **not** the delivery guarantee — the local
-  `crdt::Document` already has the op applied before `sendOp` is ever
-  called, and `diffSince()`-based catch-up sync on the next (re)connect is
-  what actually guarantees eventual delivery, independent of whether any
-  particular live `Update` frame made it out.
+  `net/client.cpp`). `Client::sendOp`/`sendAwareness`/`enqueueFrame` are
+  best-effort: `try_send` failing (queue full, or not currently connected
+  at all) is silently dropped, never blocks the caller. This is safe for
+  `Sync` because the outbound queue is **not** the delivery guarantee —
+  the local `crdt::Document` already has the op applied before `sendOp` is
+  ever called, and `diffSince()`-based catch-up sync on the next
+  (re)connect is what actually guarantees eventual delivery. For
+  `Awareness` there is no equivalent catch-up mechanism (no delta sync,
+  §6) — a dropped awareness frame is simply gone, which is acceptable
+  because presence is inherently ephemeral and self-correcting: the next
+  local cursor move or the next 15 s heartbeat re-sends current state
+  regardless.
 
 Neither direction retries a dropped/queue-full send — dropping (the
 connection, or just the one frame, respectively) is the chosen policy in
@@ -369,7 +524,7 @@ for the server side; the client side extends the same reasoning downward
 (with a bigger buffer, since diffSince() there is a bigger fallback and
 disconnection is already a normal offline state, not an error).
 
-## 10. Reconnect
+## 11. Reconnect
 
 `net::Client` (`net/client.cpp`, `connectionLoop`) retries indefinitely
 while `started_` is true: exponential backoff starting at 0.5 s, doubling
@@ -378,12 +533,104 @@ on top of the current backoff value. A successful connection (reaching
 `runOneConnection`, even if it later drops) resets backoff back to 0.5 s
 for the next failure, so one brief blip doesn't compound into a long wait.
 Every (re)connection re-runs the **entire** `Hello`/`Welcome` handshake
-(§6) and the **entire** sync handshake (§5) from scratch — there is no
+(§7) and the **entire** sync handshake (§5) from scratch — there is no
 "resume" concept; `diffSince()` against whatever state vector each side
 currently has is what makes this correct and complete regardless of how
-long the disconnection lasted.
+long the disconnection lasted. The awareness heartbeat (`net::Client`'s
+`armAwarenessHeartbeat`, §6) keeps running across reconnects/backoff waits
+unconditionally — `enqueueFrame`'s "not connected right now" no-op makes
+sending while offline harmless, the same policy `sendOp` already had.
 
-## 11. Errors
+## 12. Local-first persistence (Phase 4) — file format, not wire format
+
+Not a wire protocol at all — `crdt::Snapshot`/`crdt::storage` have no frame
+representation and nothing in `net/` sends or expects one (see §15). Two
+plain files, sharing one base path, implemented in `crdt/storage.{h,cpp}`
+(the one place in `crdt/` allowed to touch the filesystem — `crdt/`'s core
+stays pure) and used identically by both the editor client
+(`editor/main.cpp`'s `run_collab`, base path = the document/room name, NOT
+the display filename — see that function's own doc comment) and the relay
+server (`net/relay_server.cpp`, base path = `--data-dir`/`docName`, one
+pair of files per room):
+
+```
+<basePath>.snapshot  -- one crdt::encodeSnapshot(Snapshot) blob, the WHOLE
+                         file: agent id + item list (incl. tombstones) +
+                         state vector.
+<basePath>.oplog      -- append-only:
+                         repeated [varint(byteLen)][byteLen bytes of
+                         crdt::encodeOp(op)] -- every op applied (local or
+                         remote) since the last time .snapshot was written.
+```
+
+`crdt::Snapshot` (`crdt/encode.h`) gained a `stateVector` field in Phase 4
+— it did not exist before and is **not derivable from `items` alone**: a
+`DeleteOp` consumes a seq from the *deleting* replica's own clock
+(`DeleteOp::opId`) without creating any new `Item` bearing that id, so
+recomputing a state vector purely from the max seq seen per agent across
+`items`' own ids would silently under-report exactly the agents who have
+ever deleted someone else's (or their own already-superseded) characters.
+This is additive to `Snapshot`'s shape, not a change to the frozen
+`Id`/`Item`/`Document`/`StateVector` Shared Contract in `plans/OVERVIEW.md`.
+
+- **Load** (`crdt::storage::load`): reads `.snapshot` (if present, else
+  starts from an empty document) then replays `.oplog` on top via
+  `Document::applyRemote`. A corrupt/undecodable snapshot is treated as
+  absent (best-effort: start empty, replay the whole oplog). A
+  truncated/corrupt TAIL of the oplog (e.g. a torn write from a crash
+  mid-append) stops replay at the first byte offset that doesn't parse,
+  keeping everything successfully parsed before it — "keep what parses,
+  warn, continue," never "refuse to open." **The caller's `agent`
+  parameter always wins** for the loaded Document's future-edit identity —
+  `Snapshot::agent` (whichever replica originally wrote the file) is
+  deliberately never used to override it. This matters concretely: since
+  agent ids are freshly randomized every process launch (§8), two
+  independent processes loading the SAME on-disk snapshot (e.g. two
+  `editor --offline` instances on the same doc, no server in the loop to
+  detect a collision) must never resume as the same agent id, or they'd
+  mint colliding `(agent, seq)` pairs the moment either one edits. Every
+  character already recorded in the snapshot keeps its own original
+  authorship via each `Item`'s own `id.agent` regardless of this choice.
+- **Write** (`crdt::storage::Writer`): buffered — `append()` only touches
+  memory; `flush()` is what actually writes the buffered ops to
+  `.oplog` (append mode). **Not called per keystroke** (the stated
+  durability trade-off: a bounded window of unwritten edits between
+  flushes is the accepted cost of not fsyncing constantly) — callers flush
+  on save (Ctrl-S), on quit, and on a periodic timer (editor: 5 s
+  background thread hopping onto the UI thread via `screen.Post`, same
+  mechanism `net::Client` uses for its own UI-thread callbacks; server:
+  one steady_timer per room, `kRoomFlushInterval` = 5 s,
+  `RelayServer::roomFlushLoop`, spawned onto the room's own strand).
+- **Compaction**: once `.oplog`'s size exceeds `kCompactionRatio` (4×)
+  `.snapshot`'s size, `flush()` calls `compact()`: writes a FRESH snapshot
+  from the Document's current live state, atomically (temp file + rename —
+  POSIX rename is atomic on the same filesystem, so a reader/crash never
+  observes a half-written snapshot), THEN empties `.oplog`. Writing the new
+  snapshot before truncating the oplog means a crash between the two steps
+  leaves a valid (if not-yet-minimal) on-disk state: replaying the
+  still-present old oplog tail on top of the new snapshot is a safe no-op
+  for every entry (`Document::applyRemote` is idempotent — an
+  already-covered op returns `Applied{}` without re-touching state or
+  re-appending to `opLog_`).
+- **Known limitation** (documented, not silently swept under the rug):
+  after `load()`, a restored `Document`'s in-memory `opLog_` only contains
+  ops replayed from `.oplog` — `Document::fromSnapshot` deliberately starts
+  it EMPTY (a snapshot's item order is already the fully-resolved document
+  order; replaying it through `integrate()` would be both redundant and
+  wrong). Consequently `diffSince()` against a peer's state vector can only
+  answer for history back to the LAST on-disk snapshot; a brand-new peer
+  with an empty state vector meeting this replica for the FIRST TIME right
+  after it has already compacted cannot receive the pre-snapshot history
+  through this mechanism alone. This does not affect the supported
+  "offline edit → close → reopen → reconnect to a peer this replica has
+  already synced with" flow (that peer already has the pre-snapshot
+  history from the earlier sync) — `net/persistence_integration_test.cpp`
+  exercises exactly that flow end-to-end, and its own commit history notes
+  that using `compact()` instead of a plain `flush()` before the simulated
+  restart hits this exact limitation, confirming it's real and not merely
+  theoretical.
+
+## 13. Errors
 
 ```cpp
 enum class ProtocolError : uint8_t {
@@ -395,24 +642,24 @@ enum class ProtocolError : uint8_t {
 The first four mirror `crdt::DecodeError` one-to-one (`net::fromDecodeError`
 is a pure mapping function) with two `net`-specific additions
 (`FrameTooLarge`, `FrameEmpty`) for the framing layer itself. Every decoder
-in `net/protocol.cpp` requires the input span to be **exactly** consumed —
-any leftover bytes after a complete, validly-tagged message is
-`TrailingBytes`, not silently ignored. Both peers respond to any
+in `net/protocol.cpp`/`net/awareness.cpp` requires the input span to be
+**exactly** consumed — any leftover bytes after a complete, validly-tagged
+message is `TrailingBytes`, not silently ignored. Both peers respond to any
 `ProtocolError` the same way: log it and drop the connection (except
 `FrameTooLarge`/malformed-`Hello`, which get an explicit `Reject` frame
 first where the connection is still in a state where writing one is
-possible — see §6).
+possible — see §7).
 
-## 12. Fuzzing
+## 14. Fuzzing
 
 `net/fuzz_frame.cpp` is a standalone libFuzzer target (not part of the
 default `ctest` run — libFuzzer binaries are run manually, same pattern as
 Phase 2's `tests/fuzz_decode.cpp`) exercising
-`net::decodeFrameContents`/`decodeSync`/`decodeControl` directly on
-arbitrary bytes, standing in for "everything after the 4-byte length
-prefix." This is possible without any networking stack because
-`net/protocol.h` has zero `asio` dependency by design — parsing is pure.
-Build and run:
+`net::decodeFrameContents`/`decodeSync`/`decodeControl`/`decodeAwareness`
+directly on arbitrary bytes, standing in for "everything after the 4-byte
+length prefix." This is possible without any networking stack because
+`net/protocol.h`/`net/awareness.h` have zero `asio` dependency by design —
+parsing is pure. Build and run:
 
 ```sh
 cmake --preset debug -DCRDT_BUILD_FUZZERS=ON
@@ -425,19 +672,27 @@ read loop against a live TCP stream) is **not** fuzzable in the libFuzzer
 sense — it needs a live socket — and is instead covered by
 `net/framing_test.cpp`'s real-socket tests (byte-at-a-time partial
 delivery, a hostile length prefix, a truncated stream).
+`net/awareness_test.cpp` additionally has a deterministic (non-libFuzzer)
+truncation sweep over a valid `AwarenessMessage` encoding, so decoder
+robustness has cheap coverage under plain `ctest` too, no clang/sanitizer
+build required to exercise it.
 
-## 13. What is intentionally not on the wire yet
+## 15. What is intentionally not on the wire yet
 
-- **Awareness / presence** (cursors, colors, online-user list): `topType =
-  Awareness` is reserved and inert (§4) — Phase 4 scope.
 - **Suggestions** (AI-participant tracked edits): `topType = Suggestion` is
   reserved and inert (§4) — Phase 5 scope.
-- **`crdt::Snapshot`** (`crdt/encode.h`'s whole-document encode/decode,
-  agent id + full item list) has no frame representation at all — it is a
-  from-scratch load/save format intended for Phase 4 persistence
-  (client/server snapshot + op log), not a substitute for `diffSince()`-based
-  delta sync, and nothing in `net/` currently sends or expects one.
+- **`crdt::Snapshot`/persistence** (§12) has no FRAME representation at
+  all — it is a from-scratch file load/save format, not a substitute for
+  `diffSince()`-based delta sync, and nothing in `net/` sends or expects
+  one over the wire.
 - **Authentication**: none. Any client that can open a TCP connection to
   the relay server can join any room by name and claim any unclaimed
   64-bit agent id. Explicitly out of scope per the phase plan ("No auth —
   note it").
+- **Awareness entry authentication/validation**: the relay server does not
+  verify that an `Awareness` frame's entries actually belong to the
+  sending session's own `agentId` before relaying them (a session COULD
+  claim to speak for a different `clientId`) — no different in spirit from
+  the pre-existing "no auth" stance on `Sync`/`Control`, called out here
+  specifically because Phase 4 is what actually introduces
+  client-originated presence data into the relay path.
