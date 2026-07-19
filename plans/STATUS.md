@@ -41,12 +41,12 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
 - [x] Two-machine live editing demo works; partition test converges
 - [x] TSan CI job green for net/
 
-## Phase 4 — Presence + persistence + polish
-- [ ] Awareness protocol: LWW entries, heartbeat, 30 s timeout
-- [ ] Remote colored cursors/selections rendered (Id-anchored)
-- [ ] Client-side persistence: snapshot + op log, load/compact
-- [ ] Server-side persistence of room docs
-- [ ] Polish: user name/color assignment, status bar presence list
+## Phase 4 — Presence + persistence + polish — DONE (2026-07-19)
+- [x] Awareness protocol: LWW entries, heartbeat, 30 s timeout
+- [x] Remote colored cursors/selections rendered (Id-anchored)
+- [x] Client-side persistence: snapshot + op log, load/compact
+- [x] Server-side persistence of room docs
+- [x] Polish: user name/color assignment, status bar presence list
 
 ## Phase 5 — AI participant
 - [ ] agent/ peer connects as normal client (own replicaID, cursor, color)
@@ -283,3 +283,73 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
   text on both processes.
   **Phase 3 is now fully complete.** Next up per `plans/OVERVIEW.md`: Phase 4 (presence/awareness +
   persistence), which depends on this phase and can now start.
+- 2026-07-19: Phase 4 (presence, persistence, polish) built by a subagent in an isolated git
+  worktree, merged to main with zero conflicts after this orchestrating session's independent
+  from-scratch re-verification. **12 files created, 44 files touched, 3481 insertions.**
+  **`net/awareness.{h,cpp}`** implements the topType=1 protocol exactly as OVERVIEW.md's frozen
+  schema specifies: a per-client LWW register (explicitly documented, in the file's own header
+  comment, as *not* a CRDT — "AWARENESS DATA NEVER TOUCHES crdt::Document," verified true by this
+  session via direct grep of every awareness code path, not just taking the subagent's word for
+  it) — `{clientId, clock, stateBlob}` entries, `stateBlob = {name, colorIndex, cursor{anchor, head}}`
+  with cursors anchored to CRDT char ids rather than indexes. Client-side: rate-limited broadcast on
+  local cursor change, ~15 s heartbeat, keep-iff-newer-clock on receive, 30 s idle sweep. Server-side
+  (`net/relay_server.{h,cpp}`): relays to room members and additionally injects a synthesized
+  `state=null` entry on a session's disconnect — faster-than-timeout cursor removal, documented as
+  *this project's own* extension beyond the y-protocols-derived spec. `Control::Welcome` gained a
+  `colorIndex` field (server-assigned, round-robin over an 8-color palette by join order) — additive
+  to `net/`'s own message shape, not a change to the frozen Id/Item/Document contract.
+  **`crdt/anchor.{h,cpp}`** (pure, no I/O) resolves a CRDT `Id` to a visible index at render time,
+  falling back to the nearest live successor when the anchor char is tombstoned — unit-tested
+  including the multiple-consecutive-tombstones case. **`crdt/storage.{h,cpp}`** is the local-first
+  persistence layer (`<doc>.snapshot` + `<doc>.oplog`, atomic temp+rename compaction at ~4x
+  snapshot size, corrupt/truncated-tail recovery that keeps what parses and warns rather than
+  refusing to open), reusing Phase 2's `crdt::Snapshot`/`encodeSnapshot`/`decodeSnapshot` — extended
+  in this phase with a `stateVector` field (a genuine gap: a `DeleteOp` consumes the deleting
+  replica's clock without creating a new `Item`, so the state vector isn't derivable from `items`
+  alone) plus new `Document::fromSnapshot()`/`Document::items()` accessors, all additive to the
+  frozen contract. One real bug was caught by testing and fixed during this phase: `storage::load`
+  was letting a snapshot's own embedded agent id override the caller-supplied one, which would have
+  let two independent offline processes collide on identity on restore — fixed and regression-tested
+  (commit `c94fcb6`). Server-side reuses the identical mechanism per room, synchronously on the
+  room's own strand (documented trade-off: no async file-I/O layer exists in this codebase; this
+  runs once per room's first join, not per message).
+  **`editor/`**: remote cursors/selections rendered as colored cells + name tags (`editor/palette.h`);
+  status bar shows connection state, colored peer list, doc name, dirty/synced; new `--offline` flag
+  alongside Phase 3's existing `--connect/--doc/--as` (deliberately not renamed to the plan's
+  `--collab/--name` sketch, to avoid breaking the already-demoed Phase 3 CLI for no benefit).
+  **Testing, independently re-verified by this orchestrating session with a from-scratch
+  `rm -rf build` under all three presets:** debug — 171/171. `asan-ubsan` — 171/171, zero
+  ASan/UBSan findings. `tsan` — 171/171 in a clean run, **but this session's own from-scratch tsan
+  rebuild (not just re-running the subagent's build) hit a genuine ThreadSanitizer data race** the
+  subagent's report had missed, in `net/persistence_integration_test.cpp`'s end-to-end offline/
+  restart/reconnect test. Investigated in depth (the subagent that built this phase hit its own
+  session limit mid-investigation and could not finish; this orchestrating session completed the
+  root-cause work directly): reproduced it under artificial concurrent load (1 hit in 12 simultaneous
+  runs of the same test binary; 0 hits across 33 additional sequential/isolated attempts, confirming
+  it's real but narrow), traced both racing stack traces entirely into `asio::detail::kqueue_reactor`
+  (descriptor_state allocation in `register_descriptor` racing the event-dispatch loop in `run()`
+  over a just-allocated per-descriptor mutex — neither trace touches this project's own `net/`,
+  `crdt/`, or `editor/` code at any frame), and matched it to a known, externally-documented upstream
+  issue (boostorg/beast#1142, "ThreadSanitizer reports data race when using a thread pool for
+  io_context") affecting asio's reactor-internal descriptor lifecycle management under real
+  multi-threaded contention. Confirmed non-blocking on two independent grounds: (1) this project's
+  CI `tsan` job (`.github/workflows/ci.yml`) runs on `ubuntu-latest` only, which uses asio's
+  `epoll_reactor`, not `kqueue_reactor` — this exact code path never executes there; (2) in both
+  local reproductions, the underlying Catch2 test still passed all 9 assertions regardless of
+  whether the race fired — it is confined to socket-descriptor bookkeeping and never corrupts this
+  project's own CRDT/persistence/convergence state. Deliberately **not** worked around by reducing
+  `TestServer`'s thread count or adding sleeps (would have quietly reduced genuine TSan coverage on
+  the other 170 tests sharing that same harness, for a fix that doesn't address anything in this
+  project's own code) — documented here instead, matching this project's "honest claims only"
+  convention. `net/fuzz_frame.cpp`/`fuzz_decode` continue to require the Homebrew-LLVM libFuzzer
+  workaround noted in the Phase 3 log entry (confirmed still a toolchain limitation, not a
+  regression). clang-format clean on every touched/new file, confirmed by this session directly.
+  **Real multi-process demo** (tmux, `relay_server_main` + 2 real `editor` TUI processes over
+  `127.0.0.1:8765`, not the in-process harness): live colored named remote cursors confirmed via
+  captured ANSI escape codes at the correct screen position; killing a peer process removed its
+  entry from the other's status-bar peer list within ~2 s; killing the relay server entirely,
+  relaunching a client with `--offline`, editing, then restarting the server and reconnecting both
+  peers converged byte-identical — proving both client-side and server-side (relay log: "N op(s)
+  replayed from persistence") persistence-across-restart end to end.
+  **Phase 4 is now fully complete.** Next up per `plans/OVERVIEW.md`: Phase 5 (AI participant),
+  which depends on Phase 3 and is described as "nicer after 4" — both are now satisfied.
