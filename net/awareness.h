@@ -130,6 +130,14 @@ inline constexpr std::chrono::seconds kAwarenessHeartbeatInterval{15};
 // section).
 inline constexpr std::chrono::seconds kAwarenessTimeout{30};
 
+// Palette size for AwarenessState::colorIndex (assigned server-side,
+// round-robin, at join time -- see net/relay_server.cpp's
+// joinRoomOnStrand). Just the count: the actual 8 color VALUES are a
+// rendering concern owned by editor/palette.h, which uses this same
+// constant so the two stay in lockstep without net/ taking a TUI
+// dependency.
+inline constexpr std::uint8_t kAwarenessPaletteSize = 8;
+
 // The pure (no I/O, no timers) per-client LWW presence table: merges
 // incoming entries (keep iff clock is newer) and sweeps entries idle past
 // kAwarenessTimeout. Used by editor/network_bridge.cpp to track remote

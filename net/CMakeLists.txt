@@ -30,6 +30,7 @@ target_link_libraries(relay_server_main PRIVATE net_proto)
 add_executable(net_tests
     protocol_test.cpp
     awareness_test.cpp
+    awareness_relay_test.cpp
     framing_test.cpp
     loopback_test.cpp
     partition_test.cpp

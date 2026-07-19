@@ -43,11 +43,21 @@ struct RelayServer::Session : std::enable_shared_from_this<Session> {
     crdt::AgentId agentId = 0;
     std::string clientName;
     std::string docName;
+    std::uint8_t colorIndex = 0; // set in joinRoomOnStrand; echoed in Welcome.
+    // Newest clock this session has broadcast for ITS OWN clientId (0 if
+    // it never has). Only ever read/written on room->strand, same as
+    // everything else Session-shaped that room code touches. Used to mint
+    // a strictly-newer clock for the synthesized disconnect-null entry in
+    // leaveRoomOnStrand -- see docs/WIRE_FORMAT.md.
+    std::uint64_t lastAwarenessClock = 0;
 };
 
 struct RelayServer::Room {
-    explicit Room(asio::strand<asio::any_io_executor> s)
-        : strand(std::move(s)), doc(kServerAgentId), buf(doc) {}
+    Room(asio::strand<asio::any_io_executor> s,
+         crdt::Document initialDoc,
+         std::filesystem::path storagePath)
+        : strand(std::move(s)), doc(std::move(initialDoc)), buf(doc), flushTimer(strand),
+          writer(std::move(storagePath), doc) {}
 
     asio::strand<asio::any_io_executor> strand;
     crdt::Document doc;
@@ -55,10 +65,13 @@ struct RelayServer::Room {
     std::vector<std::shared_ptr<Session>> members;    // strand-guarded.
     std::unordered_set<crdt::AgentId> activeAgentIds; // strand-guarded.
     std::string docName;
+    asio::steady_timer flushTimer; // roomFlushLoop's wait handle -- strand-guarded.
+    crdt::storage::Writer writer;  // Phase 4 persistence -- strand-guarded, reads doc only.
 };
 
-RelayServer::RelayServer(asio::io_context& ctx)
-    : ctx_(ctx), registryStrand_(asio::make_strand(asio::any_io_executor(ctx.get_executor()))) {}
+RelayServer::RelayServer(asio::io_context& ctx, std::filesystem::path dataDir)
+    : ctx_(ctx), dataDir_(std::move(dataDir)),
+      registryStrand_(asio::make_strand(asio::any_io_executor(ctx.get_executor()))) {}
 
 std::uint16_t RelayServer::start(std::uint16_t port) {
     acceptor_.emplace(ctx_, tcp::endpoint(tcp::v4(), port));
@@ -171,10 +184,12 @@ awaitable<void> RelayServer::runSession(std::shared_ptr<Session> session) {
         }
         joined = true;
 
-        co_await writeFrame(session->socket,
-                            TopType::Control,
-                            encodeControl(ControlMessage{Welcome{.agentId = session->agentId,
-                                                                 .roomInfo = outcome.roomInfo}}));
+        co_await writeFrame(
+            session->socket,
+            TopType::Control,
+            encodeControl(ControlMessage{Welcome{.agentId = session->agentId,
+                                                 .roomInfo = outcome.roomInfo,
+                                                 .colorIndex = outcome.colorIndex}}));
 
         std::fprintf(stderr,
                      "[relay] join: doc=%s agent=%llu name=%s (%s)\n",
@@ -223,13 +238,16 @@ awaitable<void> RelayServer::runSession(std::shared_ptr<Session> session) {
                                       applyAndBroadcastOnStrand(room, session, update->ops),
                                       use_awaitable);
                 }
+            } else if (auto* awareness = std::get_if<AwarenessMessage>(&*frame)) {
+                co_await co_spawn(room->strand,
+                                  broadcastAwarenessOnStrand(room, session, *awareness),
+                                  use_awaitable);
             }
             // A repeated Control message after handshake, or a
-            // RawReserved body (Awareness/Suggestion -- reserved,
-            // unimplemented until Phase 4/5): silently ignored rather than
-            // treated as a protocol violation, so a future peer that
-            // starts sending them doesn't get disconnected by an older
-            // server build.
+            // RawReserved body (Suggestion -- reserved, unimplemented
+            // until Phase 5): silently ignored rather than treated as a
+            // protocol violation, so a future peer that starts sending
+            // them doesn't get disconnected by an older server build.
         }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[relay] session error: %s\n", e.what());
@@ -256,11 +274,38 @@ awaitable<std::shared_ptr<RelayServer::Room>> RelayServer::findOrCreateRoom(std:
             auto it = rooms_.find(docName);
             if (it != rooms_.end())
                 co_return it->second;
+
+            // Local-first persistence, server side (Phase 4): same
+            // mechanism a client uses, per docName -- load whatever's on
+            // disk from a previous run (or start empty, the normal case
+            // for a genuinely new document) BEFORE the room is usable.
+            // Synchronous file I/O on the registry strand -- fine here
+            // (this only runs once, at a room's first join, not per
+            // message) even though it's a departure from this codebase's
+            // otherwise-all-coroutine style; crdt/storage.h has no async
+            // variant and this project didn't build one (see
+            // docs/WIRE_FORMAT.md's persistence section).
+            const std::filesystem::path storagePath = dataDir_ / docName;
+            crdt::storage::LoadResult loaded = crdt::storage::load(storagePath, kServerAgentId);
+            for (const std::string& warning : loaded.warnings) {
+                std::fprintf(stderr,
+                             "[relay] doc=%s: persistence warning: %s\n",
+                             docName.c_str(),
+                             warning.c_str());
+            }
+
             auto room = std::make_shared<Room>(
-                asio::make_strand(asio::any_io_executor(ctx_.get_executor())));
+                asio::make_strand(asio::any_io_executor(ctx_.get_executor())),
+                std::move(loaded.document),
+                storagePath);
             room->docName = docName;
             rooms_.emplace(docName, room);
-            std::fprintf(stderr, "[relay] room created: %s\n", docName.c_str());
+            std::fprintf(stderr,
+                         "[relay] room created: %s (%zu op(s) replayed from persistence)\n",
+                         docName.c_str(),
+                         loaded.opsReplayed);
+
+            co_spawn(room->strand, roomFlushLoop(room), asio::detached);
             co_return room;
         },
         use_awaitable);
@@ -275,11 +320,20 @@ RelayServer::joinRoomOnStrand(std::shared_ptr<Room> room, std::shared_ptr<Sessio
                       "collision, or a duplicate connection) -- reconnect will pick a new one",
         };
     }
+    // Presence color, round-robin over the palette by JOIN POSITION (not
+    // agent id -- agent ids are random 64-bit values, not sequential; see
+    // docs/WIRE_FORMAT.md "Agent id assignment"). The palette's actual
+    // colors live in editor/palette.h, kept out of net/ since color is a
+    // rendering concern -- this is just an index.
+    const auto colorIndex = static_cast<std::uint8_t>(room->members.size() % kAwarenessPaletteSize);
+    session->colorIndex = colorIndex;
+
     room->activeAgentIds.insert(session->agentId);
     room->members.push_back(session);
     co_return JoinOutcome{
         .ok = true,
         .roomInfo = std::to_string(room->members.size()) + " member(s)",
+        .colorIndex = colorIndex,
     };
 }
 
@@ -287,6 +341,25 @@ awaitable<void> RelayServer::leaveRoomOnStrand(std::shared_ptr<Room> room,
                                                std::shared_ptr<Session> session) {
     room->activeAgentIds.erase(session->agentId);
     std::erase(room->members, session);
+
+    // Faster-than-timeout cursor removal: only if this session ever
+    // actually broadcast an awareness entry (lastAwarenessClock > 0 --
+    // sending nothing is common for a very short-lived connection, and
+    // there's nothing useful to null out in that case). The clock must be
+    // STRICTLY newer than anything this clientId has sent so peers' LWW
+    // merge doesn't discard it as stale.
+    if (session->lastAwarenessClock > 0) {
+        const AwarenessMessage nullMsg{
+            .entries = {AwarenessEntry{.clientId = session->agentId,
+                                       .clock = session->lastAwarenessClock + 1,
+                                       .state = std::nullopt}}};
+        const std::vector<std::byte> body = encodeAwareness(nullMsg);
+        const std::vector<std::byte> frame = encodeFrame(TopType::Awareness, body);
+        // `session` already removed from room->members above, so no
+        // exclusion is needed -- it wouldn't receive its own departure
+        // notice anyway even if it were still connected.
+        broadcastFrameOnStrand(room, /*except=*/nullptr, frame);
+    }
     co_return;
 }
 
@@ -299,20 +372,12 @@ RelayServer::handleSyncStep1OnStrand(std::shared_ptr<Room> room,
     };
 }
 
-awaitable<void> RelayServer::applyAndBroadcastOnStrand(std::shared_ptr<Room> room,
-                                                       std::shared_ptr<Session> from,
-                                                       std::vector<crdt::Op> ops) {
-    for (const crdt::Op& op : ops)
-        room->buf.apply(op);
-    if (ops.empty())
-        co_return;
-
-    const std::vector<std::byte> body = encodeSync(SyncMessage{Update{.ops = ops}});
-    const std::vector<std::byte> frame = encodeFrame(TopType::Sync, body);
-
+void RelayServer::broadcastFrameOnStrand(const std::shared_ptr<Room>& room,
+                                         const std::shared_ptr<Session>& except,
+                                         const std::vector<std::byte>& frame) {
     std::vector<std::shared_ptr<Session>> toDrop;
     for (auto& member : room->members) {
-        if (member == from)
+        if (member == except)
             continue;
         if (!member->outbox.try_send(std::error_code{}, frame))
             toDrop.push_back(member);
@@ -324,6 +389,26 @@ awaitable<void> RelayServer::applyAndBroadcastOnStrand(std::shared_ptr<Room> roo
         std::error_code ec;
         member->socket.close(ec);
     }
+}
+
+awaitable<void> RelayServer::applyAndBroadcastOnStrand(std::shared_ptr<Room> room,
+                                                       std::shared_ptr<Session> from,
+                                                       std::vector<crdt::Op> ops) {
+    for (const crdt::Op& op : ops)
+        room->buf.apply(op);
+    if (ops.empty())
+        co_return;
+
+    // Phase 4 persistence: buffered here, actually written to disk by
+    // room->writer.flush() -- either roomFlushLoop's periodic timer or
+    // (for a client's own persistence, mirrored in editor/) a save/quit
+    // trigger. Never touches awareness state.
+    room->writer.append(ops);
+
+    const std::vector<std::byte> body = encodeSync(SyncMessage{Update{.ops = ops}});
+    const std::vector<std::byte> frame = encodeFrame(TopType::Sync, body);
+    broadcastFrameOnStrand(room, from, frame);
+
     std::fprintf(stderr,
                  "[relay] doc=%s: relayed %zu op(s) from agent %llu to %zu member(s)\n",
                  room->docName.c_str(),
@@ -333,9 +418,49 @@ awaitable<void> RelayServer::applyAndBroadcastOnStrand(std::shared_ptr<Room> roo
     co_return;
 }
 
-void runRelayServerBlocking(std::uint16_t port, unsigned numThreads) {
+awaitable<void> RelayServer::broadcastAwarenessOnStrand(std::shared_ptr<Room> room,
+                                                        std::shared_ptr<Session> from,
+                                                        AwarenessMessage msg) {
+    // Bookkeeping only (Session::lastAwarenessClock, for
+    // leaveRoomOnStrand's disconnect-null) -- deliberately no room->doc/buf
+    // access anywhere in this function, the whole point of keeping
+    // awareness structurally apart from the CRDT (see this file's header
+    // comment and the phase's "awareness never touches Document state"
+    // acceptance criterion).
+    for (const AwarenessEntry& entry : msg.entries) {
+        if (entry.clientId == from->agentId && entry.clock > from->lastAwarenessClock)
+            from->lastAwarenessClock = entry.clock;
+    }
+    if (msg.entries.empty())
+        co_return;
+
+    const std::vector<std::byte> body = encodeAwareness(msg);
+    const std::vector<std::byte> frame = encodeFrame(TopType::Awareness, body);
+    broadcastFrameOnStrand(room, from, frame);
+    co_return;
+}
+
+awaitable<void> RelayServer::roomFlushLoop(std::shared_ptr<Room> room) {
+    try {
+        for (;;) {
+            room->flushTimer.expires_after(kRoomFlushInterval);
+            co_await room->flushTimer.async_wait(use_awaitable);
+            room->writer.flush();
+        }
+    } catch (const std::exception&) {
+        // Timer cancelled/errored -- normally server shutdown (ctx_.stop()
+        // unwinds every pending async operation, including this wait).
+        // Nothing further to clean up: the room and its Writer are kept
+        // alive by `room` (a shared_ptr capture) and rooms_ respectively,
+        // neither of which this loop owns.
+    }
+}
+
+void runRelayServerBlocking(std::uint16_t port,
+                            unsigned numThreads,
+                            std::filesystem::path dataDir) {
     asio::io_context ctx;
-    RelayServer server(ctx);
+    RelayServer server(ctx, std::move(dataDir));
     const std::uint16_t boundPort = server.start(port);
     std::fprintf(stderr, "[relay] listening on port %u\n", boundPort);
 

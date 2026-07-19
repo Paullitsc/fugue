@@ -26,6 +26,7 @@
 // everything is handed off as a value through one of the two mechanisms
 // above.
 
+#include "awareness.h"
 #include "protocol.h"
 
 #include <asio/awaitable.hpp>
@@ -33,6 +34,7 @@
 #include <asio/ip/tcp.hpp>
 #include <asio/steady_timer.hpp>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -69,6 +71,23 @@ public:
 
         // Connection state changed. Invoked on the UI thread.
         std::function<void(ConnState, std::string)> onStateChange;
+
+        // Phase 4: one or more awareness entries arrived (a live update, or
+        // the server's synthesized `state=null` on a peer's disconnect --
+        // see docs/WIRE_FORMAT.md). Invoked on the UI thread. This Client
+        // does NOT merge/deduplicate/timeout entries itself (that's
+        // AwarenessTable's job, awareness.h) -- it just delivers whatever
+        // arrived, verbatim, same "dumb transport" role sendOp/onRemoteOps
+        // play for Sync.
+        std::function<void(const std::vector<AwarenessEntry>&)> onAwareness;
+
+        // Phase 4: the server's Welcome arrived -- delivers the
+        // presence colorIndex it assigned us (see protocol.h's
+        // Welcome::colorIndex) and its free-form roomInfo string, both
+        // useful for status-bar display / building this client's own
+        // outgoing AwarenessState. Invoked on the UI thread once per
+        // (re)connection, before onStateChange(Online, ...).
+        std::function<void(std::uint8_t colorIndex, std::string roomInfo)> onWelcome;
     };
 
     // Safe to call from any thread; must eventually invoke the given
@@ -108,6 +127,23 @@ public:
     // thread that should call it).
     void sendOp(crdt::Op op);
 
+    // Phase 4: sets/replaces this client's own local awareness state (name,
+    // color, cursor) and broadcasts it -- subject to rate-limiting:
+    // coalesced to at most one send per kAwarenessMinSendInterval (calls
+    // arriving faster than that replace whatever's pending rather than
+    // queueing; only the LATEST state as of when the interval elapses is
+    // ever actually sent -- "coalesce, don't queue" per the phase's own
+    // pitfalls list). Also re-armed as the value re-broadcast by the
+    // kAwarenessHeartbeatInterval heartbeat while unchanged, so a peer's
+    // 30s timeout sweep never fires just because we're idle (not typing or
+    // moving the cursor), not disconnected. Best-effort / silently dropped
+    // while offline, same policy as sendOp. Safe to call from the UI
+    // thread (the only thread that should call it) on every local
+    // cursor/selection change, however often -- the rate limiting above is
+    // exactly what makes that safe against a fast typist flooding the
+    // room.
+    void sendAwareness(AwarenessState state);
+
     // Lock-free snapshot of the current connection state -- a convenience
     // for code (e.g. tests) that wants to poll rather than wire up
     // Callbacks::onStateChange.
@@ -125,6 +161,28 @@ private:
     void setState(ConnState state, std::string detail);
     void enqueueFrame(TopType type, std::vector<std::byte> topBody);
 
+    // io-thread-only (see below): sends `localAwarenessState_` NOW if at
+    // least kAwarenessMinSendInterval has passed since the last send;
+    // otherwise (re)arms `awarenessCoalesceTimer_` for the remaining wait,
+    // superseding whatever it was already waiting to fire (asio's
+    // expires_at on an already-armed timer cancels the previous wait) --
+    // this IS the coalescing: only the most recent call's target time and
+    // (via localAwarenessState_, read fresh when the timer fires) most
+    // recent state ever actually gets sent. Called both from
+    // sendAwareness() and from the heartbeat timer.
+    void maybeSendAwarenessNow();
+    // io-thread-only: unconditionally encodes+enqueues
+    // `*localAwarenessState_` (a no-op if unset), bumping the local
+    // monotonic clock and recording the send time. The one place that
+    // actually puts an Awareness frame on the wire.
+    void flushAwarenessNow();
+    // io-thread-only: re-arms itself every kAwarenessHeartbeatInterval,
+    // calling maybeSendAwarenessNow() each tick. Started once, from
+    // connectionLoop(), and keeps running across reconnects/backoff waits
+    // (enqueueFrame's "not connected right now" no-op makes this safe
+    // while offline, same as sendOp).
+    void armAwarenessHeartbeat();
+
     UiPoster postToUi_;
     crdt::AgentId agentId_;
     Callbacks callbacks_;
@@ -135,6 +193,7 @@ private:
     std::string clientName_;
 
     asio::io_context ioCtx_;
+    asio::steady_timer awarenessHeartbeatTimer_{ioCtx_};
     std::thread ioThread_;
     bool started_ = false;
 
@@ -143,6 +202,14 @@ private:
     // closure) -- see the file-level threading comment above.
     std::shared_ptr<Connection> currentConnection_;
     std::optional<asio::steady_timer> backoffTimer_; // live only during a reconnect backoff wait.
+
+    // Also io-thread-only, same discipline as currentConnection_/
+    // backoffTimer_ above -- see maybeSendAwarenessNow()/
+    // flushAwarenessNow()'s doc comments.
+    std::optional<AwarenessState> localAwarenessState_;
+    std::uint64_t awarenessClock_ = 0;
+    std::optional<std::chrono::steady_clock::time_point> lastAwarenessSendAt_;
+    std::optional<asio::steady_timer> awarenessCoalesceTimer_; // live only while a send is pending.
 
     std::atomic<ConnState> state_{ConnState::Offline};
 };
