@@ -55,12 +55,14 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
 - [x] LLM brain behind same interface (load claude-api skill at implementation time)
 - [x] Demo: agent proposes edit, human accepts, all replicas converge
 
-## Phase 6 — Bench, README, demo assets
-- [ ] Full benchmark table: ops/sec, bytes/char, peak mem (naive vs blocks, vs baselines)
-- [ ] Sync payload size + convergence-scale numbers recorded
-- [ ] Flamegraph of integrate() hot path
-- [ ] Demo GIFs: two-machine editing, partition/reconnect, AI suggestion
-- [ ] README technical narrative complete; resume bullets filled with real numbers
+## Phase 6 — Bench, README, demo assets — DONE (2026-07-20)
+- [x] Full benchmark table: ops/sec, bytes/char, peak mem (naive vs blocks, vs baselines)
+- [x] Sync payload size + convergence-scale numbers recorded
+- [x] Flamegraph of integrate() hot path
+- [x] Demo GIFs: two-machine editing, partition/reconnect, AI suggestion
+- [x] README technical narrative complete; resume bullets filled with real numbers
+
+## Project status: ALL PHASES (0-6) COMPLETE — 2026-07-20
 
 ## Contract changes
 - 2026-07-18 (Phase 3): agent-id assignment diverges from `phase-3-network.md`
@@ -426,3 +428,79 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
   criterion requires.
   **Phase 5 is now fully complete.** Next up per `plans/OVERVIEW.md`: Phase 6 (benchmarks, README,
   demo assets) — ongoing/finalize, the last phase.
+- 2026-07-20: Phase 6 (benchmarks, README, demo assets) built by a subagent in an isolated git
+  worktree, merged to main with zero conflicts after this orchestrating session's independent
+  from-scratch re-verification. **This phase is different in kind from 0-5: no new functional
+  subsystem, just turning already-working, already-tested software into reproducible portfolio
+  evidence** — no changes to `crdt/`/`net/`/`editor/`/`agent/` source behavior. 20 files created,
+  2410 insertions across 3 commits (`d0323a1` new benchmarks, `e8283eb` demo scripts/GIFs,
+  `f64308d` README/INTERVIEW.md/flamegraph). One early self-correction worth noting: the building
+  session found its own worktree had started from a stale, pre-Phase-3 branch tip; confirmed it was
+  a pure ancestor of main with zero unique commits and fast-forwarded before writing anything, so no
+  work was lost or redone unnecessarily.
+  **`bench/run_all.sh`** regenerates every benchmark number in the README in one command against a
+  guarded Release build (refuses to run if `CMAKE_BUILD_TYPE != Release` — a real guard against the
+  phase's #1 pitfall, not just a comment). Two new benchmark binaries beyond what Phase 2 built:
+  `bench/bench_remote_apply.cpp` (the honest end-to-end remote-apply path — encode → decode →
+  applyRemote — as opposed to Phase 2's local-`integrate()`-only numbers) and
+  `bench/bench_sync_payload.cpp` (real `SyncStep2`/`Update` wire sizes via the actual
+  `net::encodeSync`/`encodeFrame` functions, not estimates). `bench/run_flamegraph.sh` produced a
+  real, symbolicated SVG (`docs/flamegraph-naive-replay.svg`, via macOS `sample` +
+  Brendan Gregg's `flamegraph.pl` — `samply` was tried first per the plan's suggested tool order but
+  only emits browser-viewed JSON, not SVG, so it wasn't used for the final artifact; documented
+  honestly rather than silently swapped) confirming `integrate()`/`integrateYataMod()` dominate the
+  hot path as expected.
+  **Headline numbers, independently reproduced by this orchestrating session running
+  `bench/run_all.sh` itself from scratch (Apple M4, macOS 26.5.1, AppleClang 21, Release) — every
+  deterministic value (bytes/char, peak memory, wire sizes) matched the subagent's reported numbers
+  exactly; wall-clock/throughput matched within normal run-to-run variance:**
+  | | wall-clock | ops/sec | bytes/char | peak mem |
+  |---|---|---|---|---|
+  | Block replay (local) | ~300-330 ms | ~800-864k | 407.5 | 42.7 MB |
+  | Naive replay (local) | ~38.6-40.3 s | ~6.5-6.7k | 600.0 | 62.9 MB |
+  | Block remote-apply (encode→decode→applyRemote) | ~38.8-39.4 s | ~6.6-6.7k | 506.5 | 53.1 MB |
+  | Naive remote-apply | ~31.6-32.1 s | ~8.1-8.2k | 600.0 | 62.9 MB |
+  Sync payload: ~13.8-14.7 bytes/op for `SyncStep2` catch-up at 100/1k/10k-op divergence; ~22.7-23
+  bytes/`Update` frame per keystroke on average. Convergence scale:
+  `RC_PARAMS max_success=200000` → 2,000,000 generated trials (10 property bodies) plus ~2,000
+  fixed-count interleaving-anomaly trials, zero divergence, ~44s. **The remote-apply numbers are the
+  most interesting honest finding in this whole benchmark suite**, and are reported prominently
+  rather than buried: block compression's ~130x local-replay win over naive almost vanishes (block
+  remote-apply is actually somewhat *slower* than naive remote-apply) once a receiving replica has
+  to run the full YATA conflict-resolution scan per remote op — the local-replay number alone would
+  have overstated the real end-to-end advantage.
+  **Three demo GIFs** (`docs/demos/{hero,partition,ai}.gif`) regenerate from committed `vhs` `.tape`
+  scripts (`bench/demos/`) driving real `relay_server_main`/`editor`/`agent` binaries over real
+  sockets inside a real tmux session — not hand-recorded, not mocked. This orchestrating session
+  independently confirmed `hero.gif` shows genuine live two-pane sync (viewed the actual GIF frame,
+  confirmed real status-bar/peer-presence chrome, not a staged screenshot). Building them surfaced
+  two real demo-*script* bugs (not product bugs, documented in code comments): a headless pty's
+  `End` key doesn't translate correctly under vhs/tmux (worked around with Down/Right-only
+  navigation), and a leaked `relay_server_main` process from an earlier interrupted run silently
+  absorbed a later "fresh" run (fixed with a defensive port-kill in `bench/demos/lib.sh`).
+  **README.md** is now the full technical narrative (was a Phase 0 stub deferring to this phase);
+  **`docs/INTERVIEW.md`** is a crib sheet built from this project's own real history rather than
+  generic CRDT theory — notably a dated, accurate list of every real bug TSan/ASan actually caught
+  across Phases 2-5 (the counting-allocator alignment bug, Phase 3's coroutine-lambda UAF and
+  `Client::stop()` fix, Phase 4's asio/kqueue upstream finding and how it was distinguished from a
+  real bug, its Phase 5 recurrence, and the two runtime-only bugs Phase 5 found by actually running
+  the binaries) — independently spot-checked by this session against its own first-hand memory of
+  those investigations and confirmed accurate.
+  **Verification, independently performed by this orchestrating session (not just trusting the
+  subagent's self-report of its own fresh-clone test):** from-scratch `debug` rebuild — 212/212.
+  `release` preset builds clean. `bench/run_all.sh` re-run from scratch by this session with numbers
+  matching as detailed above. `clang-format --dry-run --Werror` clean on all new/touched
+  `.cpp`/`.h` files. **A second, independent fresh-clone test**: cloned the worktree branch into a
+  clean scratch directory, ran `git submodule update --init --recursive`, then the exact
+  `cmake --preset debug && cmake --build --preset debug && ctest --preset debug` sequence verbatim
+  from the README's own "Building" section — 212/212, confirming the acceptance criterion for real
+  rather than relying on the builder's own claim.
+  **Phase 6 is now fully complete. This completes the master plan — Phases 0 through 6 are all
+  done.** Every Definition-of-Done acceptance criterion across every phase file has been checked and
+  independently re-verified by the orchestrating session at merge time, not just self-reported by
+  the building subagent. Remaining known limitations, both already documented in their respective
+  phase entries above rather than hidden: `agent/llm_brain.cpp`'s real Anthropic API path has never
+  been exercised against a live key (no key available in any sandboxed build environment used across
+  this project); one known, non-blocking, upstream-sourced TSan finding in `net/persistence_integration_test.cpp`
+  recurs occasionally under artificial load (root-caused, does not affect CI, does not affect
+  correctness).
