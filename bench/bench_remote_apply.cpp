@@ -87,7 +87,12 @@ public:
             ++pendingCount_;
             return;
         }
-        drain(opIdentity(op));
+        // crdt::opIdentity (crdt/types.h) is the same "what id did applying
+        // this op just make available" rule TestOpBuffer uses: an
+        // InsertOp's own id, or a DeleteOp's opId (the deleting replica's
+        // fresh clock tick -- see docs/WIRE_FORMAT.md §3 on why deletes
+        // carry their own id distinct from the target they remove).
+        drain(crdt::opIdentity(op));
     }
 
     [[nodiscard]] std::size_t pendingCount() const {
@@ -95,23 +100,6 @@ public:
     }
 
 private:
-    // Same "what id did applying this op just make available" rule
-    // TestOpBuffer uses: an InsertOp's own id, or a DeleteOp's opId (the
-    // deleting replica's fresh clock tick -- see docs/WIRE_FORMAT.md §3 on
-    // why deletes carry their own id distinct from the target they remove).
-    [[nodiscard]] static crdt::Id opIdentity(const crdt::Op& op) {
-        return std::visit(
-            [](const auto& concrete) -> crdt::Id {
-                using T = std::decay_t<decltype(concrete)>;
-                if constexpr (std::is_same_v<T, crdt::InsertOp>) {
-                    return concrete.id;
-                } else {
-                    return concrete.opId;
-                }
-            },
-            op);
-    }
-
     void drain(const crdt::Id& landed) {
         auto it = waiting_.find(landed);
         if (it == waiting_.end())

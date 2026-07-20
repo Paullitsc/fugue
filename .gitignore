@@ -27,3 +27,7 @@ bench/data/
 # Phase 6 demo-recording scratch state (bench/demos/lib.sh; wiped and
 # recreated on every run, never meant to be committed).
 bench/demos/.run/
+
+# Phase 6 bench/run_all.sh raw output (regenerated, not committed -- the
+# numbers get copied into README.md by hand after a run).
+bench/results/
