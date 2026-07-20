@@ -48,12 +48,12 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
 - [x] Server-side persistence of room docs
 - [x] Polish: user name/color assignment, status bar presence list
 
-## Phase 5 — AI participant
-- [ ] agent/ peer connects as normal client (own replicaID, cursor, color)
-- [ ] Suggestion protocol (type-3 messages) + editor accept/reject UI
-- [ ] Deterministic fake brain (tests + offline demo)
-- [ ] LLM brain behind same interface (load claude-api skill at implementation time)
-- [ ] Demo: agent proposes edit, human accepts, all replicas converge
+## Phase 5 — AI participant — DONE (2026-07-20)
+- [x] agent/ peer connects as normal client (own replicaID, cursor, color)
+- [x] Suggestion protocol (type-3 messages) + editor accept/reject UI
+- [x] Deterministic fake brain (tests + offline demo)
+- [x] LLM brain behind same interface (load claude-api skill at implementation time)
+- [x] Demo: agent proposes edit, human accepts, all replicas converge
 
 ## Phase 6 — Bench, README, demo assets
 - [ ] Full benchmark table: ops/sec, bytes/char, peak mem (naive vs blocks, vs baselines)
@@ -353,3 +353,76 @@ Update checkboxes as work completes. Add dated notes under "Log" for anything th
   replayed from persistence") persistence-across-restart end to end.
   **Phase 4 is now fully complete.** Next up per `plans/OVERVIEW.md`: Phase 5 (AI participant),
   which depends on Phase 3 and is described as "nicer after 4" — both are now satisfied.
+- 2026-07-20: Phase 5 (AI participant as a CRDT replica) built by a subagent in an isolated git
+  worktree, merged to main with zero conflicts after this orchestrating session's independent
+  from-scratch re-verification. **14 files created, 35 files touched, 3277 insertions.** The build
+  itself hit its own session limit three separate times over the course of the day (real quota
+  exhaustion, not a crash) — each time it left genuine, committed, working progress behind; this
+  session resumed it twice, and after the third cutoff (with the agent mid-way through gathering
+  commit history for its own final report — i.e. functionally done, just hadn't written it up) this
+  orchestrating session took over the remaining verification and the real demo directly rather than
+  spend a fourth round-trip waiting on a subagent quota to reset.
+  **`net/suggestion.{h,cpp}`** implements topType=3 exactly per the frozen design: `Propose{
+  suggestionId, agentClientId, anchorStart, anchorEnd, replacement, rationale}` / `Withdraw` /
+  `Resolved{Accepted|Rejected}`, ephemeral like Phase 4's Awareness (never persisted, never
+  `crdt::Document` state — documented in the file's own header with the same rigor Awareness's
+  boundary comment sets). One deliberate addition beyond the plan's literal message sketch:
+  `Propose.originalText` (the live text at proposal time, captured by the proposer) — needed to make
+  `checkSuggestionStale()` well-defined at accept time (resolve anchors fresh against the CURRENT
+  item list via `crdt::resolveAnchorToVisibleIndex`, reject-with-stale if the live text no longer
+  matches what was captured, rather than blindly applying into text that moved). Server relays
+  exactly like Awareness, never touching `Room::doc`/`buf`. **`agent/`** (`brain.h`'s `IBrain`
+  interface, `fake_brain.{h,cpp}` — typo-table fixes, TODO-flagging, Lorem-ipsum completion, fully
+  deterministic — and `llm_brain.{h,cpp}` — real Anthropic Messages API via libcurl+nlohmann-json,
+  scoped to `agent/`'s own CMakeLists only per the plan's "keep it out of core," model id
+  `claude-opus-4-8` and the `2023-06-01` API version header pulled from the `claude-api` skill
+  (loaded before implementation, not from stale training knowledge, exactly as the plan required) —
+  and `runner.{h,cpp}`, the headless client reusing `net::Client`+`crdt::Document` the same way
+  `net/test_support.h`'s `TestPeer` does, debounced ~2s reconciliation, rate-limited proposals).
+  **`editor/`** gained the review UI: highlighted anchored ranges in the agent's color, a
+  status-bar suggestion panel with next/prev/accept/reject keys. **The plan's #1 pitfall (agent
+  process must never apply its own accepted edit) is honored precisely** — verified directly by this
+  session reading `editor/network_bridge.cpp::accept_suggestion`: it resolves anchors and applies
+  `localDelete`+`localInsert` on the ACCEPTING HUMAN's own `Document`, broadcasting a completely
+  normal `Update`; the agent could be offline by the time this happens and it still converges, since
+  it's just another replica.
+  **Two real bugs found — both via actually running the built binaries, not by ctest** (documented
+  in commit `2879612`): (1) suggestion-highlight `ftxui::Color` values declared as namespace-scope
+  `const` globals crashed with a reproducible `EXC_BAD_ACCESS` inside
+  `ftxui::Terminal::Quirks::SetColorSupport` the moment a second such global landed in the same
+  translation unit — a classic static-initialization-order fiasco (`ftxui::Color`'s constructor
+  transitively touches `ftxui::Terminal` state; construction order across TUs before `main()` is
+  unspecified) — fixed with the standard remedy, function-local statics instead of namespace-scope
+  globals, matching the pattern `editor/palette.cpp` already used correctly for its own 8-color
+  array. (2) `AgentRunner` never actually broadcast its own presence despite the plan explicitly
+  asking for it ("cursor parks at the range it's currently reading/proposing — great demo detail")
+  — caught by checking a human client's peer list during the real demo and noticing the agent was
+  invisible; fixed by anchoring presence at the first outstanding suggestion's start (or END when
+  idle), sent once after the join handshake and again each reconcile cycle.
+  **Testing, independently re-verified by this orchestrating session with a from-scratch
+  `rm -rf build` under all three presets:** debug — 212/212. `asan-ubsan` — 212/212, zero
+  ASan/UBSan findings. `tsan` — 212/212 clean on two full runs; a third rerun reproduced the
+  **exact same already-documented Phase 4 finding** (asio `kqueue_reactor` internals, same test,
+  same stack signature, same "all assertions still passed" outcome) — confirmed to be a recurrence
+  of the known non-blocking upstream issue, not a new one introduced by this phase, per the
+  signature check this session was specifically briefed to do before assuming that. Zero findings
+  touched this phase's own `agent/`/`net/suggestion.*`/`editor/` code. Confirmed
+  `agent/llm_brain_test.cpp` never calls `LlmBrain::propose()` (would make a real network call) —
+  only tests `makeBrain()`'s selection logic (empty key → FakeBrain, non-empty → LlmBrain,
+  construction only) — so no automated test anywhere in this project depends on
+  `ANTHROPIC_API_KEY`. `curl`/`nlohmann-json` confirmed scoped to `agent/CMakeLists.txt` only (not
+  linked into `crdt`/`net_proto`/`editor_core`). clang-format clean on every touched/new file.
+  **LlmBrain was not exercised against a real API call** — no key was available in the build
+  environment; this is expected and was reported honestly rather than faked.
+  **Real multi-process demo, run directly by this orchestrating session** (tmux, real
+  `relay_server_main` + a real human `editor` process + the real `agent` binary with
+  `--brain fake` + a third `editor` process as an observer, all over actual `127.0.0.1` sockets —
+  not the in-process loopback harness): human typed "I teh cat sat on the mat"; the agent's
+  FakeBrain detected the typo within its debounce window and proposed a fix, visible in the
+  status bar alongside the agent's own colored presence entry (confirming bug #2's fix); the human
+  accepted with Ctrl-A; the text became "I the cat sat on the mat" and the suggestion panel cleared
+  to "no active suggestions"; a third, freshly-connected observer client synced to the identical
+  final text, confirming full convergence across all three replicas exactly as the acceptance
+  criterion requires.
+  **Phase 5 is now fully complete.** Next up per `plans/OVERVIEW.md`: Phase 6 (benchmarks, README,
+  demo assets) — ongoing/finalize, the last phase.
