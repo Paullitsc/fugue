@@ -102,6 +102,18 @@ private:
     void withdraw(net::SuggestionId id);
     [[nodiscard]] net::SuggestionId generateSuggestionId();
     [[nodiscard]] bool underRateLimit(std::chrono::steady_clock::time_point now);
+    // Broadcasts this agent's own presence (plans/phase-5-ai-agent.md 5.1:
+    // "its cursor parks at the range it's currently reading/proposing --
+    // great demo detail"): anchored at the first outstanding suggestion's
+    // anchorStart if we currently have any active proposals out, else END
+    // (idle). Called once right after the join handshake completes (so
+    // presence appears immediately, before any reconciliation has run) and
+    // again at the end of every reconcileProposals() cycle. A single call
+    // is enough to keep presence alive thereafter -- net::Client's own 15s
+    // heartbeat (net/awareness.h's kAwarenessHeartbeatInterval) automatically
+    // re-sends whatever state was last given to sendAwareness(), well under
+    // AwarenessTable's 30s idle timeout.
+    void broadcastPresence();
 
     IBrain& brain_;
     RunnerConfig config_;
@@ -109,6 +121,7 @@ private:
     crdt::OpBuffer buf_;
     std::unique_ptr<UiQueue> uiQueue_;
     std::unique_ptr<net::Client> client_;
+    std::uint8_t colorIndex_ = 0; // server-assigned (Welcome::colorIndex); 0 until onWelcome fires.
 
     std::mt19937_64 idRng_;
 

@@ -98,7 +98,14 @@ AgentRunner::AgentRunner(IBrain& brain, crdt::AgentId agentId, RunnerConfig conf
     // The agent doesn't render anything, so it has no need to track OTHER
     // peers' awareness/suggestion state -- onAwareness/onSuggestion are left
     // unset (a no-op default, same as every other optional Callbacks field).
-    callbacks.onWelcome = [](std::uint8_t, std::string) {};
+    // onWelcome IS wired: the server-assigned colorIndex is needed to build
+    // our own OUTGOING AwarenessState (see broadcastPresence()), and this is
+    // also the first point at which broadcasting our own presence makes
+    // sense (right after the join handshake, before any reconciliation).
+    callbacks.onWelcome = [this](std::uint8_t colorIndex, std::string /*roomInfo*/) {
+        colorIndex_ = colorIndex;
+        broadcastPresence();
+    };
 
     client_ = std::make_unique<net::Client>(uiQueue_->poster(), agentId, std::move(callbacks));
 }
@@ -227,6 +234,21 @@ void AgentRunner::reconcileProposals() {
         const net::SuggestionId id = sendProposal(*proposalPtr);
         fingerprintToId_.emplace(fingerprint, id);
     }
+
+    broadcastPresence(); // cursor "parks" at wherever this cycle left us looking.
+}
+
+void AgentRunner::broadcastPresence() {
+    std::optional<crdt::Id> anchor; // nullopt/END if we have nothing outstanding right now.
+    if (!outstanding_.order().empty()) {
+        const net::SuggestionId firstId = outstanding_.order().front();
+        anchor = outstanding_.active().at(firstId).anchorStart;
+    }
+    client_->sendAwareness(net::AwarenessState{
+        .name = config_.clientName,
+        .colorIndex = colorIndex_,
+        .cursor = {.anchor = anchor, .head = anchor},
+    });
 }
 
 } // namespace agent

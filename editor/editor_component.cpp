@@ -174,23 +174,43 @@ build_remote_marks(const PresenceSource& presence, const std::vector<std::string
     return by_line;
 }
 
-// Phase 5: suggestion highlight colors. Not `constexpr` for the same reason
-// editor/palette.cpp's kPalette array isn't: ftxui::Color has a non-trivial
-// internal representation, so `const` (still initialized once, before
-// main()) is the best available. Deliberately distinct from the presence
-// palette's own Yellow entry in intent even though the base color value
-// happens to coincide (palette.cpp's 8-color presence palette and this
-// 2-color suggestion palette serve different, non-overlapping visual roles
-// -- a bgcolor span for a suggestion range vs. an inverted single-cell caret
-// for a remote cursor -- so a value coincidence isn't a real ambiguity).
-const ftxui::Color kSuggestionColor = ftxui::Color::Yellow;
-const ftxui::Color kFocusedSuggestionColor = ftxui::Color::Orange1;
+// Phase 5: suggestion highlight colors. Deliberately NOT namespace-scope
+// `const` globals (unlike editor/palette.cpp's kPalette array) -- that
+// pattern constructs the ftxui::Color as part of static/global
+// initialization, which runs before main() in an UNSPECIFIED order relative
+// to other translation units' own static initializers. ftxui::Color's
+// constructor transitively calls ftxui::Terminal::ColorSupport() (see
+// <ftxui/screen/color.cpp>), which touches ftxui::Terminal's own internal
+// state -- constructing a Color this early crashed with a real, reproducible
+// EXC_BAD_ACCESS null-pointer dereference inside
+// ftxui::Terminal::Quirks::SetColorSupport (observed via lldb when actually
+// running the built editor binary, not caught by any unit test since none
+// of them exercise a real process's static-init sequence or OnRender()) the
+// moment a second such global was added to this translation unit and
+// apparently shifted cross-TU init order. Function-local statics (below)
+// are initialized lazily on FIRST CALL instead -- guaranteed to happen well
+// after main() starts (by which point FTXUI's own terminal setup has
+// already run), sidestepping the static-initialization-order fiasco
+// entirely. Deliberately distinct from the presence palette's own Yellow
+// entry in intent even though the base color value happens to coincide
+// (palette.cpp's 8-color presence palette and this 2-color suggestion
+// palette serve different, non-overlapping visual roles -- a bgcolor span
+// for a suggestion range vs. an inverted single-cell caret for a remote
+// cursor -- so a value coincidence isn't a real ambiguity).
+ftxui::Color suggestion_color() {
+    static const ftxui::Color color = ftxui::Color::Yellow;
+    return color;
+}
+ftxui::Color focused_suggestion_color() {
+    static const ftxui::Color color = ftxui::Color::Orange1;
+    return color;
+}
 
 // Builds suggestion-range RemoteMark entries (reusing the exact same
 // per-line highlight machinery remote cursors use -- see RemoteMark/
 // render_line above) for every ACTIVE suggestion in `suggestions`, colored
-// kFocusedSuggestionColor for `focusedId` and kSuggestionColor for every
-// other one. A no-op (nothing added) when `suggestions.document`/
+// focused_suggestion_color() for `focusedId` and suggestion_color() for
+// every other one. A no-op (nothing added) when `suggestions.document`/
 // `suggestions.suggestions` are null -- SuggestionSource's default-
 // constructed, standalone-mode state, same principle as
 // build_remote_marks/PresenceSource.
@@ -207,7 +227,7 @@ void add_suggestion_marks(std::unordered_map<size_t, std::vector<RemoteMark>>& b
         const std::size_t toIdx =
             crdt::resolveAnchorToVisibleIndex(suggestions.document->items(), propose.anchorEnd);
         const ftxui::Color color =
-            (focusedId && *focusedId == id) ? kFocusedSuggestionColor : kSuggestionColor;
+            (focusedId && *focusedId == id) ? focused_suggestion_color() : suggestion_color();
         add_remote_marks(by_line, ls, fromIdx, toIdx, color);
     }
 }
@@ -245,7 +265,7 @@ render_suggestion_panel(const SuggestionSource& suggestions,
 
         row.push_back(ftxui::text("[AI " + std::to_string(position) + "/" +
                                   std::to_string(order.size()) + "] ") |
-                      ftxui::color(kFocusedSuggestionColor) | ftxui::bold);
+                      ftxui::color(focused_suggestion_color()) | ftxui::bold);
         row.push_back(ftxui::text(body + "  "));
         row.push_back(ftxui::text(p.rationale) | ftxui::dim);
         row.push_back(ftxui::filler());
