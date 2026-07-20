@@ -34,12 +34,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
 
     (void)net::decodeFrameContents(bytes);
     // Also exercise the sub-decoders directly (decodeFrameContents already
-    // reaches these for Sync/Control/Awareness top types, but fuzzing them
-    // with the type byte NOT consumed first gives libFuzzer's coverage-
-    // guided mutation a more direct path to each one's internal branches).
+    // reaches these for Sync/Control/Awareness/Suggestion top types, but
+    // fuzzing them with the type byte NOT consumed first gives libFuzzer's
+    // coverage-guided mutation a more direct path to each one's internal
+    // branches).
     (void)net::decodeSync(bytes);
     (void)net::decodeControl(bytes);
     (void)net::decodeAwareness(bytes);
+    (void)net::decodeSuggestion(bytes);
 
     return 0;
 }

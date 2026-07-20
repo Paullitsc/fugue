@@ -262,11 +262,12 @@ std::expected<FrameBody, ProtocolError> decodeFrameContents(std::span<const std:
             return std::unexpected(fromDecodeErrorImpl(msg.error()));
         return FrameBody{std::move(*msg)};
     }
-    case static_cast<std::uint8_t>(TopType::Suggestion):
-        return FrameBody{RawReserved{
-            .type = static_cast<TopType>(rawType),
-            .body = std::vector<std::byte>(body.begin(), body.end()),
-        }};
+    case static_cast<std::uint8_t>(TopType::Suggestion): {
+        auto msg = decodeSuggestion(body);
+        if (!msg)
+            return std::unexpected(fromDecodeErrorImpl(msg.error()));
+        return FrameBody{std::move(*msg)};
+    }
     default:
         return std::unexpected(ProtocolError::InvalidTag);
     }

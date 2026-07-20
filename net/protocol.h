@@ -11,6 +11,7 @@
 
 #include "awareness.h"
 #include "encode.h"
+#include "suggestion.h"
 #include "types.h"
 
 #include <cstddef>
@@ -32,7 +33,8 @@ enum class TopType : std::uint8_t {
     Sync = 0,
     Awareness = 1, // Phase 4 presence -- see net/awareness.h; body is an AwarenessMessage.
     Control = 2,
-    Suggestion = 3, // reserved for Phase 5 -- unimplemented, see RawReserved.
+    Suggestion =
+        3, // Phase 5 AI-participant proposals -- see net/suggestion.h; body is a SuggestionMessage.
 };
 
 // A generous but bounded guard against a hostile/garbage 4-byte length
@@ -143,21 +145,13 @@ decodeSync(std::span<const std::byte> syncBody);
 // ---- Whole-frame body dispatch (pure; shared by the coroutine reader and
 // the fuzzer) -------------------------------------------------------------
 
-// Suggestion bodies are intentionally left as raw, unparsed bytes -- Phase 5
-// will give them a real message shape. The type byte is reserved but
-// inert: we accept and ignore frames of this type rather than rejecting
-// them, so a future peer that starts sending them doesn't immediately get
-// disconnected by an older build. (Phase 4 gave Awareness a real shape --
-// see net/awareness.h's AwarenessMessage, its own alternative in FrameBody
-// below -- so it no longer falls into this bucket.)
-struct RawReserved {
-    TopType type{};
-    std::vector<std::byte> body;
-
-    friend bool operator==(const RawReserved&, const RawReserved&) = default;
-};
-
-using FrameBody = std::variant<SyncMessage, ControlMessage, AwarenessMessage, RawReserved>;
+// Phase 5: Suggestion bodies decode to a real net::SuggestionMessage (see
+// net/suggestion.h) -- the same evolution Awareness went through in Phase 4
+// (both used to fall into an inert "raw, unparsed bytes" bucket before their
+// phase implemented them; that bucket no longer has any member now that
+// every TopType value is implemented, so the RawReserved type has been
+// removed rather than kept around unused -- see docs/WIRE_FORMAT.md).
+using FrameBody = std::variant<SyncMessage, ControlMessage, AwarenessMessage, SuggestionMessage>;
 
 // Parses everything AFTER the 4-byte length prefix, i.e. `bytes[0]` is the
 // topType byte. This is the fuzz entry point (net/fuzz_frame.cpp) and the

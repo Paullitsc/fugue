@@ -219,6 +219,30 @@ public:
         return roomInfo_;
     }
 
+    // Phase 5 suggestions -- same mirroring principle: sendSuggestion()
+    // forwards straight to the real net::Client, and suggestions() exposes
+    // whatever's accumulated in a plain SuggestionTable after drain().
+    void sendSuggestion(SuggestionMessage msg) {
+        client_->sendSuggestion(std::move(msg));
+    }
+    // The relay excludes the sender from its own broadcast (same policy as
+    // Awareness -- see net/awareness_relay_test.cpp's "the sender does not
+    // see its own message reflected back"), so a peer resolving its OWN
+    // suggestion (accept/reject) must apply the Resolved/Withdraw message to
+    // ITS OWN table directly, the same way a local edit updates the local
+    // Document immediately rather than waiting for a round trip -- this is
+    // exactly what editor/network_bridge.cpp's accept_suggestion/
+    // reject_suggestion must also do (call SuggestionTable::receive locally
+    // in addition to net::Client::sendSuggestion), and what
+    // agent::AgentRunner already does for its own Propose/Withdraw sends
+    // (see agent/runner.cpp).
+    void resolveSuggestionLocally(SuggestionMessage msg) {
+        suggestions_.receive(msg);
+    }
+    [[nodiscard]] const SuggestionTable& suggestions() const {
+        return suggestions_;
+    }
+
 private:
     // Shared by both constructors -- doc_/buf_ are already fully
     // constructed (via the member-init list) by the time this runs, so it
@@ -248,6 +272,13 @@ private:
             colorIndex_ = colorIndex;
             roomInfo_ = std::move(roomInfo);
         };
+        // Phase 5: merge incoming Suggestion-protocol messages into a plain
+        // SuggestionTable -- the same real component editor/ and agent/
+        // both use, exercised here over a real socket (net/suggestion_test.cpp
+        // already covers the table's own logic in isolation).
+        callbacks.onSuggestion = [this](const SuggestionMessage& msg) {
+            suggestions_.receive(msg);
+        };
         client_ = std::make_unique<Client>(uiQueue_.poster(), doc_.agent(), std::move(callbacks));
     }
 
@@ -259,6 +290,7 @@ private:
     AwarenessTable awareness_;
     std::uint8_t colorIndex_ = 0;
     std::string roomInfo_;
+    SuggestionTable suggestions_;
 };
 
 } // namespace net::test

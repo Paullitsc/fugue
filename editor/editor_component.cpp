@@ -174,6 +174,111 @@ build_remote_marks(const PresenceSource& presence, const std::vector<std::string
     return by_line;
 }
 
+// Phase 5: suggestion highlight colors. Deliberately NOT namespace-scope
+// `const` globals (unlike editor/palette.cpp's kPalette array) -- that
+// pattern constructs the ftxui::Color as part of static/global
+// initialization, which runs before main() in an UNSPECIFIED order relative
+// to other translation units' own static initializers. ftxui::Color's
+// constructor transitively calls ftxui::Terminal::ColorSupport() (see
+// <ftxui/screen/color.cpp>), which touches ftxui::Terminal's own internal
+// state -- constructing a Color this early crashed with a real, reproducible
+// EXC_BAD_ACCESS null-pointer dereference inside
+// ftxui::Terminal::Quirks::SetColorSupport (observed via lldb when actually
+// running the built editor binary, not caught by any unit test since none
+// of them exercise a real process's static-init sequence or OnRender()) the
+// moment a second such global was added to this translation unit and
+// apparently shifted cross-TU init order. Function-local statics (below)
+// are initialized lazily on FIRST CALL instead -- guaranteed to happen well
+// after main() starts (by which point FTXUI's own terminal setup has
+// already run), sidestepping the static-initialization-order fiasco
+// entirely. Deliberately distinct from the presence palette's own Yellow
+// entry in intent even though the base color value happens to coincide
+// (palette.cpp's 8-color presence palette and this 2-color suggestion
+// palette serve different, non-overlapping visual roles -- a bgcolor span
+// for a suggestion range vs. an inverted single-cell caret for a remote
+// cursor -- so a value coincidence isn't a real ambiguity).
+ftxui::Color suggestion_color() {
+    static const ftxui::Color color = ftxui::Color::Yellow;
+    return color;
+}
+ftxui::Color focused_suggestion_color() {
+    static const ftxui::Color color = ftxui::Color::Orange1;
+    return color;
+}
+
+// Builds suggestion-range RemoteMark entries (reusing the exact same
+// per-line highlight machinery remote cursors use -- see RemoteMark/
+// render_line above) for every ACTIVE suggestion in `suggestions`, colored
+// focused_suggestion_color() for `focusedId` and suggestion_color() for
+// every other one. A no-op (nothing added) when `suggestions.document`/
+// `suggestions.suggestions` are null -- SuggestionSource's default-
+// constructed, standalone-mode state, same principle as
+// build_remote_marks/PresenceSource.
+void add_suggestion_marks(std::unordered_map<size_t, std::vector<RemoteMark>>& by_line,
+                          const SuggestionSource& suggestions,
+                          const std::vector<std::string>& ls,
+                          const std::optional<net::SuggestionId>& focusedId) {
+    if (!suggestions.document || !suggestions.suggestions) {
+        return;
+    }
+    for (const auto& [id, propose] : suggestions.suggestions->active()) {
+        const std::size_t fromIdx =
+            crdt::resolveAnchorToVisibleIndex(suggestions.document->items(), propose.anchorStart);
+        const std::size_t toIdx =
+            crdt::resolveAnchorToVisibleIndex(suggestions.document->items(), propose.anchorEnd);
+        const ftxui::Color color =
+            (focusedId && *focusedId == id) ? focused_suggestion_color() : suggestion_color();
+        add_remote_marks(by_line, ls, fromIdx, toIdx, color);
+    }
+}
+
+// One status-line row summarizing the FOCUSED suggestion (replacement text
+// + rationale) plus a cycle position ("2/3") and key hints, or a quiet
+// "no active suggestions" placeholder when there's a SuggestionSource but
+// nothing currently active. Returns nullopt (no row at all, not even a
+// blank one) only when there's no SuggestionSource -- standalone mode's
+// default-constructed SuggestionSource -- so the row's presence itself
+// tells you "this is collab mode," independent of whether anything is
+// active right now (keeps the text viewport's height stable across a
+// session rather than jumping every time a suggestion appears/disappears).
+std::optional<ftxui::Element>
+render_suggestion_panel(const SuggestionSource& suggestions,
+                        const std::optional<net::SuggestionId>& focusedId,
+                        int width) {
+    if (!suggestions.suggestions) {
+        return std::nullopt;
+    }
+
+    ftxui::Elements row;
+    const bool haveFocused = focusedId && suggestions.suggestions->active().contains(*focusedId);
+    if (!haveFocused) {
+        row.push_back(ftxui::text("[AI] no active suggestions") | ftxui::dim);
+    } else {
+        const net::Propose& p = suggestions.suggestions->active().at(*focusedId);
+        const std::vector<net::SuggestionId>& order = suggestions.suggestions->order();
+        const auto it = std::find(order.begin(), order.end(), *focusedId);
+        const std::size_t position = static_cast<std::size_t>(std::distance(order.begin(), it)) + 1;
+
+        std::string body = p.originalText.empty()
+                               ? ("insert \"" + p.replacement + "\"")
+                               : ("\"" + p.originalText + "\" -> \"" + p.replacement + "\"");
+
+        row.push_back(ftxui::text("[AI " + std::to_string(position) + "/" +
+                                  std::to_string(order.size()) + "] ") |
+                      ftxui::color(focused_suggestion_color()) | ftxui::bold);
+        row.push_back(ftxui::text(body + "  "));
+        row.push_back(ftxui::text(p.rationale) | ftxui::dim);
+        row.push_back(ftxui::filler());
+        row.push_back(ftxui::text("Ctrl-A accept · Ctrl-R reject · Ctrl-N/P cycle") | ftxui::dim);
+    }
+
+    auto bar = ftxui::hbox(std::move(row));
+    if (width > 0) {
+        bar = bar | ftxui::size(ftxui::WIDTH, ftxui::EQUAL, width);
+    }
+    return bar;
+}
+
 ftxui::Element render_status_bar(const EditorState& state,
                                  size_t cursor_line,
                                  size_t cursor_col,
@@ -228,18 +333,22 @@ public:
     EditorComponentBase(EditorState& state,
                         ftxui::ScreenInteractive& screen,
                         EditorHooks hooks,
-                        PresenceSource presence)
+                        PresenceSource presence,
+                        SuggestionSource suggestions)
         : state_(state), screen_(screen), keymap_(default_keymap()), hooks_(std::move(hooks)),
-          presence_(presence) {}
+          presence_(presence), suggestions_(suggestions) {}
 
     ftxui::Element OnRender() override {
+        ensure_focused_suggestion();
+
         // Read terminal dimensions fresh every frame rather than caching a
         // stale value, so resizes never leave stale layout math behind.
         const ftxui::Dimensions term_size = ftxui::Terminal::Size();
 
         constexpr int kStatusRows = 1;
         constexpr int kSeparatorRows = 1;
-        int visible_rows_signed = term_size.dimy - kStatusRows - kSeparatorRows;
+        const int kPanelRows = suggestions_.suggestions ? 1 : 0;
+        int visible_rows_signed = term_size.dimy - kStatusRows - kSeparatorRows - kPanelRows;
         if (visible_rows_signed < 1) {
             visible_rows_signed = 1;
         }
@@ -250,13 +359,15 @@ public:
         const std::vector<std::string> ls = state_.lines();
         const auto [cursor_line, cursor_col] = state_.cursor_line_col(ls);
 
-        // Phase 4: remote cursors/selections, resolved fresh from current
-        // Document/AwarenessTable state every frame -- never cached (see
+        // Phase 4/5: remote cursors/selections and active AI suggestions,
+        // both resolved fresh from current Document/AwarenessTable/
+        // SuggestionTable state every frame -- never cached (see
         // crdt/anchor.h's own "resolve at render time" note on exactly
-        // this point: a remote edit landing between two renders can move
-        // where any given anchor resolves to).
-        const std::unordered_map<size_t, std::vector<RemoteMark>> remote_marks_by_line =
+        // this point: an edit landing between two renders can move where
+        // any given anchor resolves to).
+        std::unordered_map<size_t, std::vector<RemoteMark>> remote_marks_by_line =
             build_remote_marks(presence_, ls);
+        add_suggestion_marks(remote_marks_by_line, suggestions_, ls, focused_suggestion_);
         static const std::vector<RemoteMark> kNoMarks;
 
         ftxui::Elements text_lines;
@@ -274,11 +385,16 @@ public:
             text_lines.push_back(ftxui::text(""));
         }
 
-        return ftxui::vbox({
-            ftxui::vbox(std::move(text_lines)) | ftxui::flex,
-            ftxui::separator(),
-            render_status_bar(state_, cursor_line, cursor_col, presence_, term_size.dimx),
-        });
+        ftxui::Elements rows;
+        rows.push_back(ftxui::vbox(std::move(text_lines)) | ftxui::flex);
+        rows.push_back(ftxui::separator());
+        if (auto panel =
+                render_suggestion_panel(suggestions_, focused_suggestion_, term_size.dimx)) {
+            rows.push_back(std::move(*panel));
+        }
+        rows.push_back(
+            render_status_bar(state_, cursor_line, cursor_col, presence_, term_size.dimx));
+        return ftxui::vbox(std::move(rows));
     }
 
     bool OnEvent(ftxui::Event event) override {
@@ -315,6 +431,89 @@ private:
         if (hooks_.on_cursor_move) {
             hooks_.on_cursor_move();
         }
+    }
+
+    // Phase 5: keeps focused_suggestion_ pointing at a currently-active
+    // suggestion whenever at least one exists -- auto-selects the first
+    // one (insertion order, net::SuggestionTable::order()) the moment
+    // nothing is focused or the previously-focused one is gone (resolved/
+    // withdrawn elsewhere), so a freshly-arrived suggestion is immediately
+    // visible and actionable without requiring a Ctrl-N first. A no-op in
+    // standalone mode (suggestions_.suggestions unset) or when nothing is
+    // active at all.
+    void ensure_focused_suggestion() {
+        if (!suggestions_.suggestions) {
+            focused_suggestion_.reset();
+            return;
+        }
+        const std::vector<net::SuggestionId>& order = suggestions_.suggestions->order();
+        if (order.empty()) {
+            focused_suggestion_.reset();
+            return;
+        }
+        if (focused_suggestion_ &&
+            std::find(order.begin(), order.end(), *focused_suggestion_) != order.end()) {
+            return; // still valid -- leave the user's current focus alone.
+        }
+        focused_suggestion_ = order.front();
+    }
+
+    // Moves focus by +1 (next) or -1 (prev), wrapping around
+    // net::SuggestionTable::order() -- insertion order, the same stable
+    // cycling order the phase's "next/prev suggestion" keys imply. A no-op
+    // if there's nothing active at all.
+    void cycle_suggestion(int direction) {
+        ensure_focused_suggestion();
+        if (!focused_suggestion_) {
+            return; // nothing active -- ensure_focused_suggestion() already reset it.
+        }
+        const std::vector<net::SuggestionId>& order = suggestions_.suggestions->order();
+        const auto it = std::find(order.begin(), order.end(), *focused_suggestion_);
+        const std::size_t current = static_cast<std::size_t>(std::distance(order.begin(), it));
+        const std::size_t next = direction > 0 ? (current + 1) % order.size()
+                                               : (current + order.size() - 1) % order.size();
+        focused_suggestion_ = order[next];
+    }
+
+    // Accepts the currently-focused suggestion via SuggestionSource::onAccept
+    // (see NetworkBridge::accept_suggestion for what actually happens: the
+    // agent's own process never applies the edit -- THIS client's Document
+    // is mutated locally, or the suggestion is rejected-as-stale if the
+    // range drifted since it was proposed). Either way the suggestion is
+    // gone afterward, so focus always clears -- ensure_focused_suggestion()
+    // picks a fresh one (if any remain) on the next render.
+    void accept_focused_suggestion() {
+        ensure_focused_suggestion();
+        if (!focused_suggestion_ || !suggestions_.onAccept) {
+            return;
+        }
+        const net::SuggestionId id = *focused_suggestion_;
+        const bool applied = suggestions_.onAccept(id);
+        focused_suggestion_.reset();
+        if (applied) {
+            state_.clear_status_message();
+            // Treated exactly like any other local edit: the Document was
+            // just mutated (localDelete+localInsert inside
+            // NetworkBridge::accept_suggestion), so it needs the same
+            // flush-and-persist treatment a keystroke gets.
+            notify_local_edit();
+        } else {
+            state_.set_status_message(
+                "Suggestion no longer matches the live text -- discarded, not applied");
+        }
+    }
+
+    // Rejects the currently-focused suggestion via SuggestionSource::onReject
+    // (see NetworkBridge::reject_suggestion) -- never touches the Document,
+    // so unlike accept there's no notify_local_edit() to call.
+    void reject_focused_suggestion() {
+        ensure_focused_suggestion();
+        if (!focused_suggestion_ || !suggestions_.onReject) {
+            return;
+        }
+        suggestions_.onReject(*focused_suggestion_);
+        focused_suggestion_.reset();
+        state_.set_status_message("Suggestion rejected");
     }
 
     void dispatch(Action action) {
@@ -381,6 +580,18 @@ private:
         case Action::kQuit:
             request_quit();
             break;
+        case Action::kSuggestionNext:
+            cycle_suggestion(+1);
+            break;
+        case Action::kSuggestionPrev:
+            cycle_suggestion(-1);
+            break;
+        case Action::kSuggestionAccept:
+            accept_focused_suggestion();
+            break;
+        case Action::kSuggestionReject:
+            reject_focused_suggestion();
+            break;
         }
     }
 
@@ -424,6 +635,11 @@ private:
     bool pending_quit_confirm_ = false;
     EditorHooks hooks_;
     PresenceSource presence_;
+    SuggestionSource suggestions_;
+    // Which suggestion Ctrl-A/Ctrl-R currently act on -- see
+    // ensure_focused_suggestion()/cycle_suggestion() for how this is kept
+    // valid across renders as suggestions come and go.
+    std::optional<net::SuggestionId> focused_suggestion_;
 };
 
 } // namespace
@@ -431,8 +647,9 @@ private:
 ftxui::Component make_editor_component(EditorState& state,
                                        ftxui::ScreenInteractive& screen,
                                        EditorHooks hooks,
-                                       PresenceSource presence) {
-    return ftxui::Make<EditorComponentBase>(state, screen, std::move(hooks), presence);
+                                       PresenceSource presence,
+                                       SuggestionSource suggestions) {
+    return ftxui::Make<EditorComponentBase>(state, screen, std::move(hooks), presence, suggestions);
 }
 
 } // namespace editor

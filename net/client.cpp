@@ -142,6 +142,10 @@ void Client::sendAwareness(AwarenessState state) {
     });
 }
 
+void Client::sendSuggestion(SuggestionMessage msg) {
+    enqueueFrame(TopType::Suggestion, encodeSuggestion(msg));
+}
+
 void Client::maybeSendAwarenessNow() {
     const auto now = std::chrono::steady_clock::now();
     if (lastAwarenessSendAt_ && now - *lastAwarenessSendAt_ < kAwarenessMinSendInterval) {
@@ -328,10 +332,18 @@ awaitable<void> Client::runOneConnection(tcp::socket socket) {
                 });
                 continue;
             }
+            if (auto* suggestion = std::get_if<SuggestionMessage>(&*frame)) {
+                SuggestionMessage msg = *suggestion;
+                postToUi_([this, msg = std::move(msg)] {
+                    if (callbacks_.onSuggestion)
+                        callbacks_.onSuggestion(msg);
+                });
+                continue;
+            }
 
             auto* sync = std::get_if<SyncMessage>(&*frame);
             if (!sync)
-                continue; // Control resend / RawReserved (Suggestion) -- ignored.
+                continue; // Control resend -- ignored.
 
             if (auto* s1 = std::get_if<SyncStep1>(sync)) {
                 // The server's own SyncStep1 -- reply with what WE have

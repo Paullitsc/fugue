@@ -249,13 +249,22 @@ int run_collab(const std::string& filename,
     hooks.on_save = [&] { writer.compact(); };
 
     editor::PresenceSource presence;
+    editor::SuggestionSource suggestions;
     if (bridge) {
         presence.document = &crdt_text.document();
         presence.awareness = &bridge->awareness();
         presence.selfClientId = bridge->selfClientId();
+
+        suggestions.document = &crdt_text.document();
+        suggestions.suggestions = &bridge->suggestions();
+        // bridge->accept_suggestion/reject_suggestion already do the right
+        // thing (see network_bridge.h) -- these lambdas just forward.
+        suggestions.onAccept = [&](net::SuggestionId id) { return bridge->accept_suggestion(id); };
+        suggestions.onReject = [&](net::SuggestionId id) { bridge->reject_suggestion(id); };
     }
 
-    auto app = editor::make_editor_component(state, screen, std::move(hooks), presence);
+    auto app =
+        editor::make_editor_component(state, screen, std::move(hooks), presence, suggestions);
     screen.Loop(app);
 
     flusher_running = false;

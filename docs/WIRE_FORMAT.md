@@ -1,19 +1,19 @@
 # Wire Format
 
-Authoritative reference for the TCP protocol spoken between `editor`
+Authoritative reference for the TCP protocol spoken between `editor`/`agent`
 (`net::Client`, `net/client.{h,cpp}`) and the relay server (`net::RelayServer`,
-`net/relay_server.{h,cpp}`). Parsing/encoding lives in `net/protocol.{h,cpp}`
-and `net/awareness.{h,cpp}` (both pure, no I/O — directly fuzzable, see
-"Fuzzing" below); the coroutine socket plumbing on top of them lives in
-`net/framing.{h,cpp}`.
+`net/relay_server.{h,cpp}`). Parsing/encoding lives in `net/protocol.{h,cpp}`,
+`net/awareness.{h,cpp}`, and `net/suggestion.{h,cpp}` (all pure, no I/O —
+directly fuzzable, see "Fuzzing" below); the coroutine socket plumbing on
+top of them lives in `net/framing.{h,cpp}`.
 
 This document describes the **implementation as it actually exists**, not
 the plan's original sketch. Several points below diverge from
 `plans/phase-3-network.md`/`plans/phase-4-presence-persistence.md`/
-`plans/OVERVIEW.md`'s wire-protocol contract; each is called out explicitly
-where it occurs, with the reason. Everything else (frame shape, varint
-convention, `Sync`/`Awareness` sub-type numbering) matches the plans as
-written.
+`plans/phase-5-ai-agent.md`/`plans/OVERVIEW.md`'s wire-protocol contract;
+each is called out explicitly where it occurs, with the reason. Everything
+else (frame shape, varint convention, `Sync`/`Awareness`/`Suggestion`
+sub-type numbering) matches the plans as written.
 
 ## 1. Transport & framing
 
@@ -145,19 +145,23 @@ This numbering matches `plans/OVERVIEW.md`'s wire-protocol sketch exactly.
   body is a real `net::AwarenessMessage` (`net/awareness.{h,cpp}`), not
   `RawReserved`.
 - **`Control` (2)** — see §7. Implemented.
-- **`Suggestion` (3)** — reserved for Phase 5's AI-participant edit
-  proposals, **not implemented**. A frame with this `topType` is accepted
-  and parsed as `RawReserved{type, body}` (the body is captured as opaque
-  bytes but never interpreted) and then silently ignored by both the
-  client and server message pumps — deliberate forward-compatibility: a
-  future peer that starts sending `Suggestion` frames does not get
-  disconnected by an older build of either side. `Awareness` used to get
-  this same treatment before Phase 4 implemented it.
+- **`Suggestion` (3)** — AI-participant tracked-edit proposals (Phase 5):
+  `Propose`/`Withdraw`/`Resolved` messages from an agent peer, reviewed and
+  accepted or rejected by a human. See §8. Implemented as of Phase 5; the
+  frame body is a real `net::SuggestionMessage` (`net/suggestion.{h,cpp}`),
+  not `RawReserved`. `Awareness` got this same "reserved and inert until
+  its phase implements it" treatment before Phase 4 implemented it, and
+  Sync/Control were always real from Phase 3 onward.
+- With every `TopType` value (0–3) now decoding to a real message shape,
+  `net::RawReserved` has been **removed** from `net/protocol.h` entirely —
+  it has no remaining use (there is no other reserved-but-unimplemented
+  `topType` left to hold a place for). `FrameBody` is now
+  `std::variant<SyncMessage, ControlMessage, AwarenessMessage, SuggestionMessage>`.
 - Any other `topType` byte value (4–255) is `ProtocolError::InvalidTag`.
 
 `net::decodeFrameContents` (`net/protocol.cpp`) is the single dispatch point
 for all of the above, and the exact function `net/fuzz_frame.cpp` fuzzes
-(§13) — it is also what `net/framing.cpp`'s `readFrame` calls once it has a
+(§15) — it is also what `net/framing.cpp`'s `readFrame` calls once it has a
 complete length-delimited frame off the socket, so the fuzzer and the real
 socket path share one code path for body parsing. Dispatch for `Awareness`
 calls `net::decodeAwareness` (`net/awareness.cpp`) and wraps its
@@ -271,7 +275,7 @@ repeated entryCount times:
 ```
 
 - **`clientId`** is the same 64-bit id as `Hello.agentId`/`Welcome.agentId`
-  (§8) — awareness and the CRDT/handshake share one identity space, not a
+  (§9) — awareness and the CRDT/handshake share one identity space, not a
   separate one.
 - **`clock`** is a per-`clientId` monotonic counter (starts at 1 on a
   client's first send this connection, incremented on every send after
@@ -334,7 +338,7 @@ tests:
 
 The relay server relays `Awareness` frames between room members exactly
 like it relays `Sync` `Update` frames (same bounded-outbound-queue
-backpressure policy, §10) via `RelayServer::broadcastAwarenessOnStrand`,
+backpressure policy, §11) via `RelayServer::broadcastAwarenessOnStrand`,
 but **never touches the room's `crdt::Document`/`OpBuffer`** doing so — see
 `net/relay_server.h`'s file-level comment and
 `plans/phase-4-presence-persistence.md`'s "awareness never touches
@@ -369,10 +373,10 @@ first.
 Hello (client → server):                Welcome (server → client):
 ┌────────────────────────┐              ┌────────────────────────┐
 │ tag = 0x00               │              │ tag = 0x01               │
-│ protocolVersion: varint  │              │ agentId: varint (§8)      │
+│ protocolVersion: varint  │              │ agentId: varint (§9)      │
 │ docName: bytes (§2)       │              │ roomInfo: bytes (§2)       │
 │ clientName: bytes (§2)     │              │  (free-form, e.g.           │
-│ agentId: varint (§8)       │              │   "2 member(s)")             │
+│ agentId: varint (§9)       │              │   "2 member(s)")             │
 └────────────────────────┘              │ colorIndex: u8 (Phase 4)      │
                                         └────────────────────────┘
 
@@ -401,16 +405,171 @@ unwinds). Reject is sent for:
 
 - `protocolVersion != kProtocolVersion` ("unsupported protocol version")
 - `docName` empty ("docName must not be empty")
-- `agentId == 0` ("agent id 0 is reserved") — see §8
+- `agentId == 0` ("agent id 0 is reserved") — see §9
 - `agentId` already active in the target room ("agent id already active in
-  this room ... reconnect will pick a new one") — see §8
+  this room ... reconnect will pick a new one") — see §9
 
 There is no re-Hello / renegotiation on an already-established connection:
 `Control` frames received after the handshake (other than the initial
 `Hello`) are silently ignored by the server's message pump, again for
 forward compatibility rather than being treated as a protocol violation.
 
-## 8. Agent-id assignment — **diverges from the plan**
+## 8. `Suggestion` sub-messages (`topType = Suggestion`) — Phase 5
+
+```cpp
+enum class SuggestionType : uint8_t { Propose = 0, Withdraw = 1, Resolved = 2 };
+```
+
+AI-participant tracked-edit proposals: an agent peer (`agent/`, its own CRDT
+replica exactly like any editor client — see `plans/phase-5-ai-agent.md`)
+proposes a minimal edit; a human reviews it in the editor and accepts or
+rejects it. **Deliberately not a CRDT and not persisted** — the same
+ephemeral, single-current-lifecycle treatment `Awareness` gets (§6), for the
+same reason: a suggestion has no history to merge, only a current lifecycle
+state (proposed → withdrawn-or-resolved), not an append-only log of edits
+every replica must converge on. `net/suggestion.h`'s own file comment states
+this explicitly, matching `net/awareness.h`'s.
+
+Unlike `Awareness`, a `Suggestion` body is `[subType: u8][fields...]` — one
+message KIND per frame, the same convention `Sync`/`Control` use (§5/§7),
+not a batched entry list: `Propose`/`Withdraw`/`Resolved` are singular
+events, not "current full state" the way an awareness entry is.
+
+```
+Propose:
+┌────────────────────────────┐
+│ subType = 0x00               │
+│ suggestionId: varint          │
+│ agentClientId: varint          │
+│ anchorStart: Id? (§2)            │
+│ anchorEnd: Id? (§2)                │
+│ originalText: bytes (§2)             │
+│ replacement: bytes (§2)                 │
+│ rationale: bytes (§2)                     │
+└────────────────────────────┘
+
+Withdraw:                              Resolved:
+┌────────────────────────────┐        ┌────────────────────────────┐
+│ subType = 0x01               │        │ subType = 0x02               │
+│ suggestionId: varint          │        │ suggestionId: varint          │
+│ agentClientId: varint          │        │ outcome: u8 (0 = accepted,      │
+└────────────────────────────┘        │             1 = rejected)          │
+                                      └────────────────────────────┘
+```
+
+- **`suggestionId`** is a random 64-bit value minted by the PROPOSING AGENT
+  (see `agent::AgentRunner::generateSuggestionId`, `agent/runner.cpp`) —
+  same collision-probabilistic reasoning as `AgentId` itself (§9): a 64-bit
+  random space makes an accidental collision between two suggestions
+  astronomically unlikely, and this project has no auth to prevent a
+  malicious one anyway (§16). It is a bare identifier, not derived from
+  `agentClientId` or any `crdt::Id` in any way.
+- **`agentClientId`** is the proposing agent's own `clientId` — the SAME
+  64-bit identity space `Hello`/`Welcome`/`Awareness` entries share (§9),
+  not a separate one. Carried on `Withdraw` too (for observability/logging)
+  but not enforced: any session can withdraw any `suggestionId` it knows
+  about, matching this project's blanket "no auth" stance (§16).
+- **`anchorStart`/`anchorEnd`** are each either a `crdt::Id` (the id of the
+  character immediately to the RIGHT of that endpoint, in document order)
+  or `nullopt`/END — the exact same convention `AwarenessState::cursor`
+  uses (§6), resolved via the same `crdt::resolveAnchorToVisibleIndex`/
+  `visibleIndexToAnchor` (`crdt/anchor.h`). `anchorStart == anchorEnd` (both
+  resolving to the same visible index) is a pure insertion — nothing is
+  removed, only `replacement` is inserted at that position (e.g.
+  `FakeBrain`'s "flag a TODO line" and "complete Lorem ipsum" rules,
+  `agent/fake_brain.cpp`, never delete anything).
+- **`originalText`** is the live text spanning `[anchorStart, anchorEnd)` AS
+  OBSERVED BY THE PROPOSER at the moment it built the message — **an
+  additive field beyond `plans/phase-5-ai-agent.md`'s literal message
+  sketch**, flagged here per that file's own "document OURS as
+  authoritative in docs/WIRE_FORMAT.md" instruction (the same instruction
+  §9's agent-id divergence note already cites), the same way Phase 4
+  additively extended `Welcome` with `colorIndex`. It exists specifically to
+  make the accept-time race check below well-defined and reproducible:
+  without a captured "what it looked like when proposed" baseline, an
+  accepting client would have nothing to compare the CURRENT live text
+  against to decide whether the range "changed meaningfully" since the
+  proposal — exactly the behavior `plans/phase-5-ai-agent.md` 5.2 requires
+  ("resolve anchors at accept time; if the range changed meaningfully since
+  the proposal... reject-with-stale instead of applying blindly").
+- **`replacement`**/**`rationale`** are the proposed replacement text and a
+  short human-readable explanation, both opaque UTF-8 bytes (§2), rendered
+  by the editor's suggestion panel (`editor/editor_component.cpp`).
+- **`outcome`** (`Resolved` only) is `0x00 = accepted` or `0x01 = rejected`
+  — any other byte value is `InvalidTag`. There is **no third wire value
+  for "stale"**: a suggestion whose range drifted since it was proposed and
+  is therefore rejected at accept time (see below) is resolved as an
+  ordinary `Resolved{outcome=rejected}`, identical on the wire to a human
+  explicitly pressing reject — "reject-with-stale" is a LOCAL decision the
+  accepting client makes about WHY it's rejecting, not something other
+  peers need to distinguish from an ordinary rejection.
+
+### Accept-time staleness (the required race check)
+
+Accepting a suggestion NEVER happens on the proposing agent's own process —
+`plans/phase-5-ai-agent.md`'s #1 pitfall. The accepting HUMAN's client
+(`editor::NetworkBridge::accept_suggestion`, `editor/network_bridge.cpp`)
+resolves `anchorStart`/`anchorEnd` against **its own CURRENT** `Document`
+(`net::checkSuggestionStale`, `net/suggestion.{h,cpp}`) — not the state at
+proposal time — and materializes the live text currently spanning the
+resolved range. If that text no longer equals `originalText`, the
+suggestion is treated as stale: nothing is applied, and
+`Resolved{rejected}` is broadcast instead of a blind apply into text that
+has moved out from under it. This single text-equality check subsumes an
+explicitly-dead anchor too (a fully-deleted or never-seen anchor id
+resolves to a degenerate/empty range, which fails the equality check the
+same way a partially-edited range does) — see `net/suggestion.cpp`'s
+`checkSuggestionStale` for the exact algorithm and `net/suggestion_test.cpp`
+/ `agent/runner_loopback_test.cpp` for the concurrent-edit race this is
+built to catch, asserted end-to-end over real sockets.
+
+If the check passes, the accepting client applies
+`crdtText.erase(range) + crdtText.insert(range, replacement)` on **its own**
+`Document` — which broadcasts as a completely ordinary `Sync` `Update`
+(§5), not a `Suggestion` message — and only THEN broadcasts
+`Resolved{accepted}`. This is how CRDT convergence guarantees apply "for
+free" to the agent: the agent never needs to be online, or even exist
+anymore, for the edit to reach every other replica.
+
+### Server relay
+
+The relay server relays `Suggestion` frames between room members exactly
+like it relays `Awareness` frames (§6) — same bounded-outbound-queue
+backpressure policy (§11) — via `RelayServer::broadcastSuggestionOnStrand`,
+and, like `broadcastAwarenessOnStrand`, **never touches the room's
+`crdt::Document`/`OpBuffer`** doing so. Unlike `Awareness`'s disconnect-null
+synthesis (§6), there is no server-side action on a proposing agent's
+disconnect — a departed agent's still-active suggestions simply remain in
+every peer's `net::SuggestionTable` until a human explicitly resolves them,
+or forever otherwise (see the known limitation below).
+
+The relay excludes the sending session from its own broadcast (same policy
+as every other message type this server relays) — a client resolving its
+OWN suggestion (accept/reject) never receives its own `Resolved`/`Withdraw`
+echoed back, and so must apply that message to its own
+`net::SuggestionTable` directly rather than waiting on the wire round trip
+(`net::test::TestPeer::resolveSuggestionLocally`, mirrored by
+`NetworkBridge::accept_suggestion`/`reject_suggestion`).
+
+### Known limitations (documented, not silently swept under the rug)
+
+- **No catch-up for late joiners.** Unlike `Sync` (whose `SyncStep1`/
+  `SyncStep2` handshake, §5, guarantees a late joiner learns the full
+  document state) and even `Awareness` (whose 15s heartbeat means a late
+  joiner sees current presence within one heartbeat interval, §6),
+  `Suggestion` messages have **no heartbeat and no handshake-time replay at
+  all**. A client that joins after a suggestion was proposed will never see
+  it unless the proposing agent re-proposes it — and `agent::AgentRunner`'s
+  reconcile loop only does that in response to a document CHANGE, not on a
+  timer (see `agent/runner.cpp`'s `reconcileProposals`). This is a real,
+  accepted limitation of the ephemeral design, not an oversight.
+- **No expiry.** Unlike `Awareness`'s 30s idle timeout (§6), a
+  `net::SuggestionTable` entry lives until an explicit `Withdraw`/
+  `Resolved` — there is no TTL. A suggestion nobody ever acts on (and whose
+  proposing agent never withdraws it, e.g. because it disconnected) lingers
+  in every connected peer's table indefinitely.
+
+## 9. Agent-id assignment — **diverges from the plan**
 
 `plans/phase-3-network.md` §3.1 specifies: *"Agent-id assignment: server
 assigns unique agent ids on join (monotonic per room, persisted with the
@@ -423,8 +582,8 @@ this.** Instead:
   it in `Hello.agentId`. This happens exactly once per PROCESS launch
   (`editor/main.cpp` calls it once in `run_collab`) — restarting the
   editor process always picks a fresh id, even if `crdt::storage::load()`
-  (§12) restores a document previously authored under a different id (see
-  §12's own note on why the loader never resurrects an old id).
+  (§13) restores a document previously authored under a different id (see
+  §13's own note on why the loader never resurrects an old id).
 - The **server does not assign or renumber it.** `Welcome.agentId` simply
   echoes back `Hello.agentId` unchanged.
 - The server's role is **collision detection**, not assignment: each room
@@ -444,7 +603,7 @@ this.** Instead:
 - Ids are **not persisted** across server restarts and are **not
   monotonic** — they are independent random 64-bit values, not a per-room
   counter. (Phase 4 does now persist ROOM CONTENT across server restarts,
-  §12 — but not agent-id bookkeeping, which is per-connection/session
+  §13 — but not agent-id bookkeeping, which is per-connection/session
   state, not document state.)
 
 **Why this diverges:** `crdt::Document`'s agent id is fixed at construction
@@ -471,7 +630,7 @@ description only, flagged here per that file's own instruction to
 "document OURS as authoritative in docs/WIRE_FORMAT.md" when the real
 implementation and the plan's sketch disagree.
 
-## 9. Protocol version
+## 10. Protocol version
 
 `kProtocolVersion = 1` (`net/protocol.h`). There is **no separate
 fixed-position "version byte"** anywhere in the frame — version negotiation
@@ -485,7 +644,7 @@ case. Phase 4's `Awareness` implementation and `Welcome.colorIndex`
 addition did NOT bump this version — both are additive (a pre-Phase-4 peer
 simply never sends/expects them, per §4's forward-compatibility framing).
 
-## 10. Backpressure
+## 11. Backpressure
 
 Both peers use a bounded, per-connection outbound queue
 (`asio::experimental::concurrent_channel<void(std::error_code,
@@ -524,7 +683,7 @@ for the server side; the client side extends the same reasoning downward
 (with a bigger buffer, since diffSince() there is a bigger fallback and
 disconnection is already a normal offline state, not an error).
 
-## 11. Reconnect
+## 12. Reconnect
 
 `net::Client` (`net/client.cpp`, `connectionLoop`) retries indefinitely
 while `started_` is true: exponential backoff starting at 0.5 s, doubling
@@ -541,10 +700,10 @@ long the disconnection lasted. The awareness heartbeat (`net::Client`'s
 unconditionally — `enqueueFrame`'s "not connected right now" no-op makes
 sending while offline harmless, the same policy `sendOp` already had.
 
-## 12. Local-first persistence (Phase 4) — file format, not wire format
+## 13. Local-first persistence (Phase 4) — file format, not wire format
 
 Not a wire protocol at all — `crdt::Snapshot`/`crdt::storage` have no frame
-representation and nothing in `net/` sends or expects one (see §15). Two
+representation and nothing in `net/` sends or expects one (see §16). Two
 plain files, sharing one base path, implemented in `crdt/storage.{h,cpp}`
 (the one place in `crdt/` allowed to touch the filesystem — `crdt/`'s core
 stays pure) and used identically by both the editor client
@@ -584,7 +743,7 @@ This is additive to `Snapshot`'s shape, not a change to the frozen
   parameter always wins** for the loaded Document's future-edit identity —
   `Snapshot::agent` (whichever replica originally wrote the file) is
   deliberately never used to override it. This matters concretely: since
-  agent ids are freshly randomized every process launch (§8), two
+  agent ids are freshly randomized every process launch (§9), two
   independent processes loading the SAME on-disk snapshot (e.g. two
   `editor --offline` instances on the same doc, no server in the loop to
   detect a collision) must never resume as the same agent id, or they'd
@@ -630,7 +789,7 @@ This is additive to `Snapshot`'s shape, not a change to the frozen
   restart hits this exact limitation, confirming it's real and not merely
   theoretical.
 
-## 13. Errors
+## 14. Errors
 
 ```cpp
 enum class ProtocolError : uint8_t {
@@ -650,16 +809,16 @@ message is `TrailingBytes`, not silently ignored. Both peers respond to any
 first where the connection is still in a state where writing one is
 possible — see §7).
 
-## 14. Fuzzing
+## 15. Fuzzing
 
 `net/fuzz_frame.cpp` is a standalone libFuzzer target (not part of the
 default `ctest` run — libFuzzer binaries are run manually, same pattern as
 Phase 2's `tests/fuzz_decode.cpp`) exercising
-`net::decodeFrameContents`/`decodeSync`/`decodeControl`/`decodeAwareness`
-directly on arbitrary bytes, standing in for "everything after the 4-byte
-length prefix." This is possible without any networking stack because
-`net/protocol.h`/`net/awareness.h` have zero `asio` dependency by design —
-parsing is pure. Build and run:
+`net::decodeFrameContents`/`decodeSync`/`decodeControl`/`decodeAwareness`/
+`decodeSuggestion` directly on arbitrary bytes, standing in for "everything
+after the 4-byte length prefix." This is possible without any networking
+stack because `net/protocol.h`/`net/awareness.h`/`net/suggestion.h` have
+zero `asio` dependency by design — parsing is pure. Build and run:
 
 ```sh
 cmake --preset debug -DCRDT_BUILD_FUZZERS=ON
@@ -672,16 +831,15 @@ read loop against a live TCP stream) is **not** fuzzable in the libFuzzer
 sense — it needs a live socket — and is instead covered by
 `net/framing_test.cpp`'s real-socket tests (byte-at-a-time partial
 delivery, a hostile length prefix, a truncated stream).
-`net/awareness_test.cpp` additionally has a deterministic (non-libFuzzer)
-truncation sweep over a valid `AwarenessMessage` encoding, so decoder
+`net/awareness_test.cpp` and `net/suggestion_test.cpp` additionally each
+have a deterministic (non-libFuzzer) truncation sweep over a valid
+`AwarenessMessage`/`SuggestionMessage` encoding respectively, so decoder
 robustness has cheap coverage under plain `ctest` too, no clang/sanitizer
 build required to exercise it.
 
-## 15. What is intentionally not on the wire yet
+## 16. What is intentionally not on the wire yet
 
-- **Suggestions** (AI-participant tracked edits): `topType = Suggestion` is
-  reserved and inert (§4) — Phase 5 scope.
-- **`crdt::Snapshot`/persistence** (§12) has no FRAME representation at
+- **`crdt::Snapshot`/persistence** (§13) has no FRAME representation at
   all — it is a from-scratch file load/save format, not a substitute for
   `diffSince()`-based delta sync, and nothing in `net/` sends or expects
   one over the wire.

@@ -31,6 +31,7 @@
 #include "op_buffer.h"
 #include "protocol.h"
 #include "storage.h"
+#include "suggestion.h"
 
 #include <asio/any_io_executor.hpp>
 #include <asio/awaitable.hpp>
@@ -137,6 +138,14 @@ private:
     asio::awaitable<void> broadcastAwarenessOnStrand(std::shared_ptr<Room> room,
                                                      std::shared_ptr<Session> from,
                                                      AwarenessMessage msg);
+    // Phase 5: relays a Suggestion-protocol message (Propose/Withdraw/
+    // Resolved) to every OTHER room member -- same relay-only, no-persist,
+    // no-Document-touch pattern as broadcastAwarenessOnStrand (see
+    // net/suggestion.h's own file comment on why suggestions are ephemeral
+    // like presence, not CRDT state).
+    asio::awaitable<void> broadcastSuggestionOnStrand(std::shared_ptr<Room> room,
+                                                      std::shared_ptr<Session> from,
+                                                      SuggestionMessage msg);
     // Sends `frame` to every member of `room` except `except` (nullptr =
     // no exclusion), force-closing the socket of anyone whose outbound
     // queue is already full rather than blocking the rest of the room.

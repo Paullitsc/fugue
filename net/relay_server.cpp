@@ -242,12 +242,13 @@ awaitable<void> RelayServer::runSession(std::shared_ptr<Session> session) {
                 co_await co_spawn(room->strand,
                                   broadcastAwarenessOnStrand(room, session, *awareness),
                                   use_awaitable);
+            } else if (auto* suggestion = std::get_if<SuggestionMessage>(&*frame)) {
+                co_await co_spawn(room->strand,
+                                  broadcastSuggestionOnStrand(room, session, *suggestion),
+                                  use_awaitable);
             }
-            // A repeated Control message after handshake, or a
-            // RawReserved body (Suggestion -- reserved, unimplemented
-            // until Phase 5): silently ignored rather than treated as a
-            // protocol violation, so a future peer that starts sending
-            // them doesn't get disconnected by an older server build.
+            // A repeated Control message after handshake is silently
+            // ignored rather than treated as a protocol violation.
         }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "[relay] session error: %s\n", e.what());
@@ -436,6 +437,21 @@ awaitable<void> RelayServer::broadcastAwarenessOnStrand(std::shared_ptr<Room> ro
 
     const std::vector<std::byte> body = encodeAwareness(msg);
     const std::vector<std::byte> frame = encodeFrame(TopType::Awareness, body);
+    broadcastFrameOnStrand(room, from, frame);
+    co_return;
+}
+
+awaitable<void> RelayServer::broadcastSuggestionOnStrand(std::shared_ptr<Room> room,
+                                                         std::shared_ptr<Session> from,
+                                                         SuggestionMessage msg) {
+    // Pure relay, no bookkeeping, no room->doc/buf access -- unlike
+    // Awareness there is no disconnect-time synthesized message to prepare
+    // for (a departed agent's still-active suggestions simply remain in
+    // every OTHER peer's SuggestionTable until explicitly resolved/
+    // rejected by a human, or forever otherwise -- a documented limitation,
+    // see docs/WIRE_FORMAT.md).
+    const std::vector<std::byte> body = encodeSuggestion(msg);
+    const std::vector<std::byte> frame = encodeFrame(TopType::Suggestion, body);
     broadcastFrameOnStrand(room, from, frame);
     co_return;
 }
