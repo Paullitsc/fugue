@@ -29,11 +29,24 @@ jobs:
             cc: clang
             cxx: clang++
             preset: release
+            # libstdc++'s <expected> (and a few other C++23 headers) gate
+            # themselves on __cpp_concepts >= 202002L. GCC reports that
+            # value; Clang (still, as of 18) reports the earlier C++20
+            # concepts value 201907L even though its concepts support is
+            # feature-complete enough for what these headers need -- a
+            # known Clang/libstdc++ feature-test-macro mismatch, not a
+            # missing capability. Override the macro to unblock the guard
+            # (-Wno-builtin-macro-redefined: redefining a compiler-builtin
+            # macro is itself a warning, which -Werror would otherwise
+            # turn into a hard error, including inside CMake's own
+            # FindThreads probe compile).
+            extra-cxx-flags: "-Wno-builtin-macro-redefined -D__cpp_concepts=202002L"
           - os: ubuntu-latest
             compiler: clang
             cc: clang
             cxx: clang++
             preset: asan-ubsan
+            extra-cxx-flags: "-Wno-builtin-macro-redefined -D__cpp_concepts=202002L"
           - os: macos-latest
             compiler: appleclang
             cc: clang
@@ -47,6 +60,7 @@ jobs:
     env:
       CC: ${{ matrix.cc }}
       CXX: ${{ matrix.cxx }}
+      CRDT_EXTRA_CXX_FLAGS: ${{ matrix.extra-cxx-flags }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -88,6 +102,7 @@ jobs:
     env:
       CC: clang
       CXX: clang++
+      CRDT_EXTRA_CXX_FLAGS: "-Wno-builtin-macro-redefined -D__cpp_concepts=202002L"
     steps:
       - uses: actions/checkout@v4
         with:

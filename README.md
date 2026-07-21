@@ -1,12 +1,7 @@
 # crdt-edit
 
-A collaborative terminal text editor in C++20/23, backed by a **from-scratch
-YATA-style sequence CRDT** (with swappable RGA/Fugue conflict resolution),
-synced over a **standalone-Asio C++20-coroutine transport** with
-**state-vector delta sync**, offline editing with guaranteed convergence on
-reconnect, an **ephemeral presence layer** for remote colored cursors, and an
-**AI participant that joins as just another CRDT replica**, proposing
-tracked-edit suggestions a human can accept or reject.
+A collaborative terminal text editor in C++20/23, backed by a from-scratch YATA-style sequence CRDT, synced over a standalone-Asio C20-coroutine transport with state-vector delta sync, offline editing with guaranteed convergence on reconnect, an ephemeral presence layer for remote colored cursors, and an
+**AI participant that joins as just another CRDT replica**, proposing tracked-edit suggestions a human can accept or reject.
 
 ![Two editor clients live-typing with colored named cursors, synced through a real relay server](docs/demos/hero.gif)
 
@@ -24,7 +19,7 @@ randomized property-test trials with zero divergence.
 Block compression is **~128x faster** than the naive per-char CRDT and cuts
 metadata **~1.5x** bytes/char (item count drops **2.2x**, 182,315 → 83,287
 blocks). `std::string` is still ~4x faster than the block CRDT and ~511x
-faster than naive — expected, and reported honestly rather than buried; see
+faster than naive, and reported honestly rather than buried. See
 [Benchmarks](#benchmarks) for full methodology, the remote-apply numbers, and
 why this project doesn't claim to have beaten Yjs/Automerge's own ~600ms
 reference number on the same trace.
@@ -43,23 +38,21 @@ reference number on the same trace.
 
 ## Why CRDT over OT
 
-Operational Transformation ships a *transform function* that rewrites one
-concurrent operation against another so every site converges — correctness
+Operational Transformation ships a transform function that rewrites one
+concurrent operation against another so every site converges. Correctness
 is a property you have to prove across every pair of concurrent op types,
-and the classic result (going back to Ellis & Gibbs 1989, refined for
-decades since) is that naive transform functions are wrong in subtle ways
+and the classic result is that naive transform functions are wrong in subtle ways
 once 3+ sites are concurrently editing. Production OT systems mostly cope by
 funneling every op through a central sequencer before transforming, which
-weakens the "genuinely offline, genuinely peer-to-peer" story.
+weakens the "offline, peer-to-peer" story.
 
 A CRDT pushes the guarantee into the data structure instead: every insert
 gets a globally unique id and a merge rule that's commutative, associative,
-and idempotent by construction, so any two replicas that have seen the same
-*set* of operations converge to the same state **regardless of delivery
-order** — no transform step, no central authority required to be correct
+and idempotent by construction, so any 2 replicas that have seen the same
+set of operations converge to the same state regardless of delivery
+order. Theres no transform step, no central authority required to be correct
 (though a relay/server is still useful for discovery and fan-out, which is
-exactly the role `net/relay_server` plays here — a headless replica, not a
-transform authority). The cost is embedded per-character metadata
+exactly the role `net/relay_server` plays here, not a transform authority). The cost is embedded per-character metadata
 (tombstones, unique ids) that OT avoids — see
 [Tombstones and block compression](#tombstones-and-block-compression) for
 what that costs and how this project attacks it.
@@ -82,11 +75,11 @@ the same insertion point, ported faithfully from
 **three interchangeable rules**, selectable via `IntegrateAlgorithm`:
 
 - **YataMod** (default) — the YATA tie-break rule, non-interleaving under
-  concurrent same-position inserts in the common cases (see below).
+concurrent same-position inserts in the common cases (see below).
 - **RGA** — classic single-sided (`originLeft`-only) scan. Simpler, but
-  provably *can* interleave concurrent runs under certain origin shapes.
+provably *can* interleave concurrent runs under certain origin shapes.
 - **Fugue** ([arXiv:2305.00583](https://arxiv.org/abs/2305.00583)) —
-  maximal non-interleaving tie-break.
+maximal non-interleaving tie-break.
 
 `BlockDocument` implements the storage-optimized (block/run-length
 compressed) form of the same algorithm — see
@@ -99,16 +92,16 @@ only for YataMod; RGA/Fugue stay as an explicit talking point on the naive
 Kleppmann, Halpin, van der Linde,
 ["Interleaving anomalies in collaborative text editors"](https://doi.org/10.1145/3301419.3323972)
 (PaPoC 2019): if two people concurrently type two different words at the
-same position, a naive list CRDT can merge them **character-by-character
-interleaved** — convergent (every replica gets the same result) but
+same position, a naive list CRDT can merge them character-by-character
+interleaved — convergent (every replica gets the same result) but
 unusable garbage instead of `"HelloWorld"`/`"WorldHello"`.
 
 `tests/crdt_properties.cpp` has a targeted regression test for exactly this,
 over two origin shapes and all three algorithms:
 
 ```cpp
-// "Append" pattern (ordinary sequential typing): every algorithm stays
-// non-interleaved, verified over 200 shuffled-delivery trials each.
+// "Append" pattern (ordinary typing): every algorithm stays
+// non-interleaved, verified 200+ shuffled delivery trials each.
 TEST_CASE("interleaving anomaly (forward/append pattern) never interleaves, any algorithm")
 
 // "Prepend" pattern (re-anchoring at a fixed point, inserting just after
@@ -134,7 +127,7 @@ Deleting a character never removes it — `deleted` flips to `true` and the
 `Item`/`Block` stays forever, because a later concurrent op might still
 reference its id as an origin. `text()` filters tombstones via
 `std::views::filter`, but they're permanent metadata weight, and Stage A's
-naive `Document` pays for it at **one `Item` per character**: for the
+naive `Document` pays for it at 1 `Item` per character**: for the
 259,778-op automerge-perf trace, that's 182,315 `Item`s (every insert,
 tombstone or not) for a 104,852-char final document.
 
@@ -184,32 +177,31 @@ flowchart TB
 Key rules this diagram encodes, all enforced structurally, not just by
 convention:
 
-- **`crdt/` is a pure library** — zero includes from `editor/`, `net/`,
+- `crdt/` is a pure library** — zero includes from `editor/`, `net/`,
   FTXUI, or Asio, verified directly (not just claimed) during development.
   This separation pays off directly: the same
   `Document`/`BlockDocument` is reused unmodified as the server's headless
   per-room replica, the property tests' subject, and the benchmark harness's
   subject.
 - **The server is not a dumb pipe, but it's not a transform authority
-  either** — it hosts a real `crdt::Document` per room (so late joiners and
-  server-side persistence work naturally) and performs the sync handshake,
-  but the **client always initiates** (`SyncStep1`); the server only ever
-  replies. See `docs/WIRE_FORMAT.md` §5 for the exact handshake, including
-  the "send the server's own `SyncStep1` right after `SyncStep2`" step that's
-  easy to omit and breaks offline-edits-flowing-back-up if you do.
+either** — it hosts a real `crdt::Document` per room (so late joiners and
+server-side persistence work naturally) and performs the sync handshake,
+but the **client always initiates** (`SyncStep1`); the server only ever
+replies. See `docs/WIRE_FORMAT.md` §5 for the exact handshake, including
+the "send the server's own `SyncStep1` right after `SyncStep2`" step that's
+easy to omit and breaks offline-edits-flowing-back-up if you do.
 - **Presence and AI suggestions are deliberately NOT CRDT state** — both are
-  per-client last-write-wins registers with no delta sync, structurally
-  separated from `crdt::Document`/`OpBuffer` (see `net/awareness.h`/
-  `net/suggestion.h`'s own file-header comments for why). Remote cursors and
-  suggestion anchors are **CRDT-id-anchored,
-  not byte-offset-anchored** (`crdt/anchor.h`), so they survive concurrent
-  edits shifting everything around them.
-- **The AI agent is just another `net::Client` + `crdt::Document`** — no
-  special-cased replication path. When a human accepts a suggestion, the
-  edit applies as an ordinary local `erase`+`insert` on the *accepting*
-  client's own document and broadcasts as a completely normal `Sync
-  Update` — the agent can be offline by the time this happens, and
-  convergence still holds, "for free."
+per-client last-write-wins registers with no delta sync, structurally
+separated from `crdt::Document`/`OpBuffer` (see `net/awareness.h`/
+`net/suggestion.h`'s own file-header comments for why). Remote cursors and
+suggestion anchors are **CRDT-id-anchored,
+not byte-offset-anchored** (`crdt/anchor.h`), so they survive concurrent
+edits shifting everything around them.
+- **The AI agent is just another** `net::Client` **+** `crdt::Document` — no
+special-cased replication path. When a human accepts a suggestion, the
+edit applies as an ordinary local `erase`+`insert` on the *accepting*
+client's own document and broadcasts as a completely normal `Sync Update` — the agent can be offline by the time this happens, and
+convergence still holds, "for free."
 
 ## Verification
 
@@ -219,17 +211,17 @@ conflict-resolution bugs found on implementation; claiming a proof invites
 exactly that kind of embarrassment.
 
 - **Property-based testing** (`tests/crdt_properties.cpp`, RapidCheck +
-  Catch2): convergence (N=2-5 replicas, random concurrent edit scripts up
-  to 40 ops each, delivered to every replica in an **independently
-  shuffled order**, asserting byte-identical `text()`), order-independence,
-  idempotence (redelivering already-applied ops changes nothing), and
-  delta-sync correctness (`diffSince()` exchanged both ways converges) —
-  each run against **both** the naive and block-compressed backends.
-  Largest local run: RapidCheck `max_success=200000` across the suite's 10
-  property bodies — **2,000,000 generated trials**, plus ~2,000 more from
-  the fixed-count interleaving-anomaly tests, **zero divergence**,
-  reproducible with `bench/run_all.sh` (see [Benchmarks](#benchmarks) for
-  the as-run wall-clock).
+Catch2): convergence (N=2-5 replicas, random concurrent edit scripts up
+to 40 ops each, delivered to every replica in an **independently
+shuffled order**, asserting byte-identical `text()`), order-independence,
+idempotence (redelivering already-applied ops changes nothing), and
+delta-sync correctness (`diffSince()` exchanged both ways converges) —
+each run against **both** the naive and block-compressed backends.
+Largest local run: RapidCheck `max_success=200000` across the suite's 10
+property bodies — **2,000,000 generated trials**, plus ~2,000 more from
+the fixed-count interleaving-anomaly tests, **zero divergence**,
+reproducible with `bench/run_all.sh` (see [Benchmarks](#benchmarks) for
+the as-run wall-clock).
 - **Adversarial delivery**: the convergence property doesn't just permute
   order — `crdt::OpBuffer`'s causal-deferral buffer means an op can arrive
   before its own dependency and still land correctly once the dependency
@@ -387,11 +379,11 @@ One line of real reasoning each, not a feature-comparison table padded out
 for its own sake:
 
 - **QUIC** (MsQuic/quiche) — multiplexed streams and built-in TLS 1.3 are
-  real advantages, but they solve problems this project doesn't have (the
-  bottleneck is human typing speed, not packet loss); a tuned TCP relay is
-  simpler to implement, debug, and reason about, and QUIC's real edge shows
-  up specifically under loss/reorder conditions this project's scale never
-  hits.
+real advantages, but they solve problems this project doesn't have (the
+bottleneck is human typing speed, not packet loss); a tuned TCP relay is
+simpler to implement, debug, and reason about, and QUIC's real edge shows
+up specifically under loss/reorder conditions this project's scale never
+hits.
 - **P2P/WebRTC** — full NAT traversal (STUN/TURN/ICE) is a large amount of
   complexity for a CLI tool with no browser sandbox to leverage; a relay
   server is the pragmatic choice and still demonstrates the interesting

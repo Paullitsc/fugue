@@ -19,7 +19,7 @@
       "name": "warnings",
       "hidden": true,
       "cacheVariables": {
-        "CMAKE_CXX_FLAGS": "-Wall -Wextra -Wpedantic -Werror"
+        "CMAKE_CXX_FLAGS": "-Wall -Wextra -Wpedantic -Werror -Wno-missing-field-initializers $env{CRDT_EXTRA_CXX_FLAGS}"
       }
     },
     {
@@ -35,7 +35,8 @@
       "inherits": ["base"],
       "displayName": "Release",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_FLAGS": "$env{CRDT_EXTRA_CXX_FLAGS}"
       }
     },
     {
@@ -44,7 +45,7 @@
       "displayName": "Debug + ASan/UBSan",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_CXX_FLAGS": "-Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all",
+        "CMAKE_CXX_FLAGS": "-Wall -Wextra -Wpedantic -Werror -Wno-missing-field-initializers $env{CRDT_EXTRA_CXX_FLAGS} -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=all",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined"
       }
     },
@@ -54,7 +55,7 @@
       "displayName": "Debug + TSan",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug",
-        "CMAKE_CXX_FLAGS": "-Wall -Wextra -Wpedantic -Werror -fsanitize=thread -fno-omit-frame-pointer",
+        "CMAKE_CXX_FLAGS": "-Wall -Wextra -Wpedantic -Werror -Wno-missing-field-initializers $env{CRDT_EXTRA_CXX_FLAGS} -fsanitize=thread -fno-omit-frame-pointer",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread"
       }
     }

@@ -15,6 +15,36 @@ void resetAllocStats() {
     allocStats().peak.store(0, std::memory_order_relaxed);
 }
 
+} // namespace bench
+
+// ThreadSanitizer's runtime installs its own strong global operator
+// new/delete and doesn't support a user override the way AddressSanitizer
+// does (ASan's are weak/replaceable by design; TSan's aren't, since every
+// allocation has to go through its own instrumentation for happens-before
+// tracking) -- defining these under -fsanitize=thread is a hard multiple-
+// definition link error against libclang_rt.tsan_cxx, not just a warning.
+// Skip the whole tracking mechanism there: nothing under tsan reads
+// AllocStats for real numbers anyway (tsan builds are for race detection,
+// not benchmarking), and current/peak just stay at 0.
+//
+// __has_feature is a Clang-only preprocessor builtin -- GCC doesn't define
+// it at all, and (unlike a runtime check) a plain `&&` doesn't save the
+// __has_feature(...) token sequence from being rejected as invalid on GCC,
+// so this needs its own nested #if rather than one combined expression.
+#if defined(__SANITIZE_THREAD__)
+#define BENCH_TSAN_BUILD 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define BENCH_TSAN_BUILD 1
+#endif
+#endif
+#ifndef BENCH_TSAN_BUILD
+#define BENCH_TSAN_BUILD 0
+#endif
+
+#if !BENCH_TSAN_BUILD
+
+namespace bench {
 namespace {
 
 // Every allocation gets a fixed-size header (one aligned slot) in front of
@@ -67,7 +97,6 @@ void deallocate(void* p) noexcept {
 }
 
 } // namespace
-
 } // namespace bench
 
 void* operator new(std::size_t size) {
@@ -93,3 +122,6 @@ void operator delete[](void* p) noexcept {
 void operator delete[](void* p, std::size_t /*size*/) noexcept {
     bench::deallocate(p);
 }
+
+#endif // !BENCH_TSAN_BUILD
+#undef BENCH_TSAN_BUILD
