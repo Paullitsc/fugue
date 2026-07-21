@@ -5,8 +5,8 @@ include(Catch)
 
 # Everything except main.cpp: the brain interface, FakeBrain (deterministic,
 # no I/O, what every automated test uses), LlmBrain (real Anthropic API
-# calls via libcurl -- kept OUT of crdt/net/editor's own dependency graph,
-# see plans/phase-5-ai-agent.md 5.5's "keep it out of core" instruction: only
+# calls via libcurl -- kept OUT of crdt/net/editor's own dependency graph
+# ("keep it out of core": only
 # THIS target links CURL/nlohmann_json), and the headless AgentRunner. Kept
 # as a library so agent_tests can link the same code the `agent` binary
 # runs, same convention editor_core/net_proto already establish.

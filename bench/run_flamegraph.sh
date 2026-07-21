@@ -12,7 +12,7 @@
 #
 # Produces docs/flamegraph-naive-replay.svg.
 #
-# Tool selection (per the phase plan's ordered fallback list):
+# Tool selection (ordered fallback list):
 #   1. samply (brew install samply / cargo install samply) -- tried first;
 #      records a real profile (`samply record --save-only`) but its own
 #      output is Firefox-Profiler JSON, viewed via a local web UI
@@ -27,8 +27,8 @@
 #      actually uses: `sample` gives a real symbolicated call-tree profile,
 #      stackcollapse-sample.awk converts it to the folded-stack format
 #      flamegraph.pl expects, flamegraph.pl renders a genuine, standalone,
-#      interactive SVG. This is the macOS fallback the phase plan names
-#      explicitly ("xctrace/Instruments CLI as a macOS fallback") --
+#      interactive SVG. This is the macOS fallback ("xctrace/Instruments
+#      CLI as a macOS fallback") --
 #      `sample` was chosen over driving `xctrace` because it needs no
 #      Instruments template/XML wrangling and its output format has an
 #      off-the-shelf collapser in the flamegraph toolkit.

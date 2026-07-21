@@ -2,7 +2,7 @@
 
 // Client transport: connects to a RelayServer, runs the sync handshake,
 // and ferries live ops in both directions -- with reconnect + exponential
-// backoff for offline-first operation. See plans/phase-3-network.md 3.3.
+// backoff for offline-first operation.
 //
 // Threading model (mirrors the server's strand discipline, adapted for a
 // single connection): Client owns a background thread running its own

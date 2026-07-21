@@ -5,8 +5,8 @@
 // (ManualUiQueue), an in-process RelayServer on its own thread pool
 // (TestServer), and a peer that wires a real net::Client to a real
 // crdt::Document + crdt::OpBuffer exactly the way editor/network_bridge.cpp
-// wires up the real editor (TestPeer) -- see plans/phase-3-network.md 3.5:
-// these tests must drive net::Client/crdt::Document/crdt::OpBuffer
+// wires up the real editor (TestPeer) -- these tests must drive
+// net::Client/crdt::Document/crdt::OpBuffer
 // directly, not through the FTXUI UI layer.
 
 #include "client.h"

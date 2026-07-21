@@ -1,6 +1,6 @@
 #pragma once
 
-// Stage C -- block/run-length compression (plans/phase-2-crdt.md). A Block is
+// Stage C -- block/run-length compression. A Block is
 // a run of contiguously-authored characters: char k of a block whose first
 // character has id (a, s) has id (a, s+k). See crdt/block_document.h for the
 // Document-shaped type built on top of this storage.

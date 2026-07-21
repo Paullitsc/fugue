@@ -1,5 +1,5 @@
-// The flagship Phase 5 integration test (plans/phase-5-ai-agent.md's
-// required loopback scenario): real net::Client/RelayServer sockets (via
+// The flagship Phase 5 integration test (the required loopback
+// scenario): real net::Client/RelayServer sockets (via
 // net/test_support.h, the same harness net/loopback_test.cpp and
 // net/suggestion_relay_test.cpp use), a real agent::AgentRunner driving a
 // real FakeBrain (never LlmBrain -- see agent/llm_brain_test.cpp's own file
@@ -14,8 +14,7 @@
 // reject_suggestion also implement against the real CrdtText/FTXUI-backed
 // editor -- proving the protocol-level correctness independent of the UI
 // layer, per the project's established "drive net::Client/crdt::Document
-// directly, not through FTXUI" testing discipline (plans/phase-3-network.md
-// 3.5, still in force).
+// directly, not through FTXUI" testing discipline, still in force.
 
 #include "fake_brain.h"
 #include "runner.h"

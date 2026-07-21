@@ -55,7 +55,7 @@ std::size_t Document::visibleIndexToItemPos(std::size_t index) const {
 // ---- integrate() variants ------------------------------------------------
 //
 // Ported faithfully from josephg/reference-crdts (crdts.ts). Do not improvise
-// conflict resolution here -- see plans/phase-2-crdt.md.
+// conflict resolution here.
 
 void Document::integrateYataMod(Item newItem) {
     // integrateYjsMod: scan candidates between the origin-left and

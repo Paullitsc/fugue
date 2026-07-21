@@ -196,8 +196,8 @@ void AgentRunner::reconcileProposals() {
         freshByFingerprint.emplace(fingerprintOf(p.anchorStart, p.anchorEnd, p.replacement), &p);
 
     // Withdraw anything WE previously proposed that the brain no longer
-    // flags -- the fixed-or-superseded case plans/phase-5-ai-agent.md 5.1
-    // calls "withdraw/refresh proposals when the underlying text changes".
+    // flags -- the fixed-or-superseded case, i.e. "withdraw/refresh
+    // proposals when the underlying text changes".
     // Collect ids to withdraw first: withdraw() mutates fingerprintToId_ (as
     // a side effect via outstanding_ bookkeeping below), so mutating the map
     // while iterating it directly would be unsafe.

@@ -24,8 +24,7 @@ enum class Action {
     kSave,
     kQuit,
     // Phase 5: AI-suggestion review. Bound to Ctrl-modified keys rather
-    // than the plan's literal bare "a"/"r" (plans/phase-5-ai-agent.md
-    // 5.3's suggested keys) -- this is a plain-text editor where every
+    // than a literal bare "a"/"r" -- this is a plain-text editor where every
     // printable character, including 'a' and 'r', is itself meaningful
     // input (see OnEvent's is_character() fallback), so binding bare
     // letters to actions would silently swallow ordinary typing the

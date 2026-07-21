@@ -1,4 +1,4 @@
-# Phase 6, task 6.2 #3: AI-suggestion demo -- a real headless `agent
+# AI-suggestion demo -- a real headless `agent
 # --brain fake` proposes a typo fix, the human accepts with Ctrl-A, the
 # text integrates as an ordinary CRDT edit. Run from the repo root:
 # `vhs bench/demos/ai.tape` (see bench/demos/record_all.sh for the

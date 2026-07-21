@@ -1,7 +1,7 @@
 #pragma once
 
-// Headless multi-room relay server. See plans/phase-3-network.md section
-// 3.2 and docs/WIRE_FORMAT.md for the protocol this implements.
+// Headless multi-room relay server. See
+// docs/WIRE_FORMAT.md for the protocol this implements.
 //
 // Concurrency model (the part TSan actually checks): the server runs its
 // io_context on 1+ OS threads. Every connection's read/write coroutines run
@@ -15,8 +15,8 @@
 //
 // Phase 4 adds two room-strand-guarded responsibilities alongside the
 // Sync-handshake ones above, kept STRUCTURALLY separate from
-// crdt::Document/OpBuffer (see the "awareness never touches Document
-// state" acceptance criterion in plans/phase-4-presence-persistence.md):
+// crdt::Document/OpBuffer (the "awareness never touches Document
+// state" acceptance criterion):
 //   - Awareness relay (broadcastAwarenessOnStrand): pure frame forwarding
 //     between room members plus a little Session-local bookkeeping
 //     (Session::lastAwarenessClock, for the disconnect-null below) -- never
@@ -112,7 +112,7 @@ private:
     // Removes `session` from the room and, if it had ever broadcast any
     // awareness state, injects a synthesized `state=null` entry for its
     // clientId to whoever's left (faster-than-timeout cursor removal --
-    // this is documented as OUR extension beyond the OVERVIEW.md schema in
+    // this is documented as OUR extension beyond the base schema in
     // docs/WIRE_FORMAT.md). Purely session/member-list + awareness-frame
     // bookkeeping; does not touch room->doc.
     asio::awaitable<void> leaveRoomOnStrand(std::shared_ptr<Room> room,

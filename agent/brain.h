@@ -1,6 +1,6 @@
 #pragma once
 
-// The brain interface (plans/phase-5-ai-agent.md "Design (settled)"):
+// The brain interface:
 // `IBrain::propose(const DocView&)` returns a list of candidate edits given
 // a read-only view of the current document. Two implementations exist --
 // FakeBrain (fake_brain.h, deterministic, no network, the thing every

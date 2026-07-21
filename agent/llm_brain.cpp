@@ -153,8 +153,7 @@ std::pair<std::size_t, std::string> windowText(const std::string& text, std::siz
 // Maps one `{before_excerpt, replacement, rationale}` item back to a
 // Proposal with real CRDT anchors, or nullopt if it can't be mapped safely
 // -- the "drop unmappable proposals... never guess-map an excerpt to the
-// wrong location" honest failure mode plans/phase-5-ai-agent.md 5.5
-// requires. Search policy: if `excerpt` occurs exactly once anywhere in
+// wrong location" honest failure mode this requires. Search policy: if `excerpt` occurs exactly once anywhere in
 // `fullText`, use it (unambiguous). If it occurs more than once, prefer an
 // occurrence that starts inside [windowStart, fullText.size()) -- the
 // "recent-observation window" the excerpt was actually read from -- but

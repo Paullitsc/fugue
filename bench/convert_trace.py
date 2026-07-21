@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Converts automerge-perf's edit-by-index/editing-trace.js into trace.json
-for bench/trace.{h,cpp} to load. See plans/phase-2-crdt.md, Stage D.
+for bench/trace.{h,cpp} to load. Stage D of the benchmark harness.
 
 editing-trace.js is a CommonJS module:
 

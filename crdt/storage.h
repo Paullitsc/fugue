@@ -4,8 +4,7 @@
 // encoders (encode.h), isolated in its own translation unit specifically so
 // document.h/encode.h/types.h/block.h/op_buffer.h stay free of any
 // filesystem dependency -- crdt/storage.{h,cpp} is the ONE place in crdt/
-// allowed to touch <fstream>/<filesystem>. See
-// plans/phase-4-presence-persistence.md 4.3.
+// allowed to touch <fstream>/<filesystem>.
 //
 // On-disk format, two files sharing one base path (documented in full in
 // docs/WIRE_FORMAT.md):
@@ -15,7 +14,7 @@
 //     [varint(byteLen)][byteLen bytes of crdt::encodeOp(op)], every op
 //     applied (local or remote) since the last time .snapshot was written.
 //
-// Durability trade-off (see the phase's pitfalls list): writes are
+// Durability trade-off: writes are
 // BUFFERED and only hit disk when the caller calls Writer::flush() --
 // nothing here fsyncs or even opens a file on every local edit. Callers
 // (editor/, net/relay_server.cpp) are expected to flush on save/quit and on
@@ -42,8 +41,7 @@
 // mechanism alone. This does not affect the supported "offline edit ->
 // restart -> reconnect to a peer this replica has synced with before"
 // flow (that peer already has the pre-snapshot history from the earlier
-// sync), which is what plans/phase-4-presence-persistence.md's acceptance
-// criteria exercises.
+// sync), which is the supported case this design targets.
 
 #include "document.h"
 #include "types.h"

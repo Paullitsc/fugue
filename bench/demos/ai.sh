@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# AI-suggestion demo (Phase 6, task 6.2 #3): a real `editor` (human) and a
+# AI-suggestion demo: a real `editor` (human) and a
 # real headless `agent --brain fake` (FakeBrain -- deterministic, no network
 # calls, see agent/fake_brain.cpp) connected through a real
 # `relay_server_main`. The human types a sentence with the typo "teh"; the
@@ -7,10 +7,7 @@
 # exact "teh" -> "the" entry) proposes a correction after its ~2s debounce
 # (agent/runner.h's config_.debounceInterval); the human accepts with
 # Ctrl-A (editor/keymap.cpp: Action::kSuggestionAccept); the corrected text
-# integrates as an ordinary CRDT edit. This is the exact scenario
-# plans/STATUS.md's Phase 5 log describes running manually end to end
-# ("human typed 'I teh cat sat on the mat' ... agent proposed a fix ...
-# human accepted with Ctrl-A"), scripted here for reproducible recording.
+# integrates as an ordinary CRDT edit, scripted here for reproducible recording.
 #
 # Single pane (just the human's editor) is enough to show the whole story:
 # the agent has no TUI of its own (agent/main.cpp is headless by design),
@@ -25,7 +22,7 @@ source bench/demos/lib.sh ai
 start_relay
 
 tmux new-session -d -s "$SESSION" -x 140 -y 44
-launch_editor "$SESSION:0.0" ai Human human
+launch_editor "$SESSION:0.0" ai Paul paul
 
 sleep 1.5 # let the human's editor connect before the agent joins.
 

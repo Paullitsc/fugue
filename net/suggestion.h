@@ -2,7 +2,7 @@
 
 // AI-agent suggestion protocol: topType = Suggestion (3) frame contents, plus
 // the pure client-side tracking table and the accept-time staleness check
-// both agent/ and editor/ build on. See plans/phase-5-ai-agent.md and
+// both agent/ and editor/ build on. See
 // docs/WIRE_FORMAT.md for the wire layout this implements.
 //
 // This is DELIBERATELY EPHEMERAL, exactly like net/awareness.h's presence
@@ -63,15 +63,15 @@ enum class SuggestionType : std::uint8_t { Propose = 0, Withdraw = 1, Resolved =
 //
 // `originalText` is the live text in [anchorStart, anchorEnd) AS OBSERVED BY
 // THE PROPOSER at the moment it built this message -- an ADDITIVE field
-// beyond plans/phase-5-ai-agent.md's literal message sketch (documented as
+// beyond the original message sketch (documented as
 // such in docs/WIRE_FORMAT.md, same as Phase 4's Welcome.colorIndex
 // addition). It exists specifically to make the accept-time race check
 // (checkSuggestionStale below) well-defined and reproducible: without a
 // captured "what it looked like when proposed" baseline, a client resolving
 // anchors at accept time would have nothing to compare the CURRENT live text
-// against to decide whether the range "changed meaningfully" -- the plan's
-// own required behavior (see plans/phase-5-ai-agent.md 5.2 and its stale-
-// suggestion acceptance criterion).
+// against to decide whether the range "changed meaningfully" -- this is
+// required behavior: a suggestion whose range changed meaningfully since
+// proposal must resolve as rejected, not silently applied.
 struct Propose {
     SuggestionId suggestionId = 0;
     crdt::AgentId agentClientId =
@@ -106,7 +106,7 @@ enum class ResolvedOutcome : std::uint8_t { Accepted = 0, Rejected = 1 };
 // see editor/network_bridge.h's accept_suggestion/reject_suggestion. A
 // suggestion resolved as "stale" at accept time (net::checkSuggestionStale
 // says the range no longer matches) is broadcast as Resolved{Rejected}, NOT
-// a third wire value -- "reject-with-stale" (plans/phase-5-ai-agent.md 5.2)
+// a third wire value -- "reject-with-stale"
 // means "resolve as rejected because it couldn't be safely applied," not a
 // distinct outcome other clients need to distinguish from an ordinary
 // human rejection.
@@ -183,8 +183,8 @@ struct SuggestionRange {
 
 struct StaleCheck {
     // true iff the live text CURRENTLY spanning the resolved range no longer
-    // matches `expectedOriginalText` -- the race plans/phase-5-ai-agent.md
-    // 5.2 requires detecting: "if the range changed meaningfully since the
+    // matches `expectedOriginalText` -- the race that must be detected:
+    // "if the range changed meaningfully since the
     // proposal (anchors now dead, or the live text between them no longer
     // matches what it was when proposed), reject-with-stale instead of
     // applying blindly." A dead/tombstoned/never-seen anchor is caught by

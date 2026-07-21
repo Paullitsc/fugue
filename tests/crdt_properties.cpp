@@ -1,4 +1,4 @@
-// Stage B -- property-based verification (plans/phase-2-crdt.md), extended in
+// Stage B -- property-based verification, extended in
 // Stage C to run against both the naive Document AND the block-compressed
 // BlockDocument, plus a naive-vs-block differential property (#5). RapidCheck
 // + Catch2. Model: spin up N in-memory documents, generate random concurrent
@@ -17,7 +17,7 @@
 // just ignores the algorithm parameter for that instantiation -- this keeps
 // one script/generation shape shared by both rather than duplicating the
 // generators. crdt::OpBuffer itself is NOT genericized (it's part of the
-// frozen Document-shaped API surface per OVERVIEW.md's Shared Contracts) --
+// frozen Document-shaped API surface per the Shared Contracts) --
 // TestOpBuffer below is a small test-local, backend-generic stand-in with
 // the same causal-deferral semantics, scoped to this file only.
 
@@ -91,7 +91,7 @@ IntegrateAlgorithm genAlgorithm() {
 }
 
 // ---- backend trait: makes {Document, BlockDocument} generic over one set
-// of property bodies, per plans/phase-2-crdt.md Stage C: "restructure the
+// of property bodies, per Stage C: "restructure the
 // property-test file so the existing generators/properties can run against
 // either backend ... but don't over-engineer a generic framework beyond
 // what's needed for these two concrete types." ----------------------------

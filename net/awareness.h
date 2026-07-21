@@ -2,9 +2,8 @@
 
 // Presence / awareness: topType = Awareness (1) frame contents, plus the
 // pure client-side presence table (LWW-merge + timeout sweep) both the
-// editor and tests build on. See plans/phase-4-presence-persistence.md 4.1
-// and plans/OVERVIEW.md's "Awareness state schema" section (the frozen
-// contract this implements) and docs/WIRE_FORMAT.md for the wire layout.
+// editor and tests build on. See the frozen "Awareness state schema"
+// contract this implements, and docs/WIRE_FORMAT.md for the wire layout.
 //
 // This is DELIBERATELY NOT a CRDT: it's a per-client last-write-wins
 // register with a monotonic per-client clock and a wall-clock timeout,
@@ -66,9 +65,9 @@ using ClientId = crdt::AgentId;
 // selection); this editor's UI does not currently offer text selection at
 // all (see editor/keymap.h), so in practice every LOCALLY-broadcast cursor
 // has anchor == head today, but the wire schema (and this struct) keeps
-// them distinct because OVERVIEW.md's frozen Awareness schema specifies
-// both fields and a future selection feature should not need a wire
-// change to use them.
+// them distinct because the frozen Awareness schema specifies both fields
+// and a future selection feature should not need a wire change to use
+// them.
 struct CursorState {
     std::optional<crdt::Id> anchor;
     std::optional<crdt::Id> head;
@@ -77,7 +76,7 @@ struct CursorState {
 };
 
 // The `state` field of one awareness entry -- exactly the 4 fields
-// OVERVIEW.md's schema specifies, in our existing binary format (no JSON).
+// the schema specifies, in our existing binary format (no JSON).
 struct AwarenessState {
     std::string name;
     std::uint8_t colorIndex = 0;
@@ -126,8 +125,7 @@ inline constexpr std::chrono::milliseconds kAwarenessMinSendInterval{50};
 // around but simply idle (not typing or moving the cursor).
 inline constexpr std::chrono::seconds kAwarenessHeartbeatInterval{15};
 // An entry not refreshed (received OR re-received unchanged) for this long
-// is swept -- per y-protocols' own convention (OVERVIEW.md's schema
-// section).
+// is swept -- per y-protocols' own convention.
 inline constexpr std::chrono::seconds kAwarenessTimeout{30};
 
 // Palette size for AwarenessState::colorIndex (assigned server-side,

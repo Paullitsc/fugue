@@ -14,8 +14,7 @@
 // coroutine holds `this`), and that closure is a temporary destroyed at
 // the end of the full expression -- any later resumption then dereferences
 // a dangling pointer. ASan's stack-use-after-scope caught exactly this
-// during development (see plans/phase-3-network.md Definition-of-Done
-// notes / the final report). Passing the un-invoked lambda instead lets
+// during development. Passing the un-invoked lambda instead lets
 // co_spawn take ownership of the closure for as long as the coroutine
 // actually needs it.
 

@@ -2,10 +2,10 @@
 // net::Client connections over real localhost TCP sockets and real asio
 // coroutines, scripted concurrent edits driven directly against
 // net::Client/crdt::Document/crdt::OpBuffer (headless -- not through the
-// FTXUI UI layer, per plans/phase-3-network.md 3.5), asserting every
+// FTXUI UI layer), asserting every
 // Document converges to an identical text().
 //
-// Substitution note (see the phase's own acceptance criteria): "two
+// Substitution note: "two
 // terminals on two real machines" is stood in for here, and everywhere
 // else in this test suite, by multiple local processes/objects talking
 // over real TCP on 127.0.0.1 through the real relay server -- the

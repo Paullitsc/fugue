@@ -1,11 +1,11 @@
 #pragma once
 
-// LlmBrain: an IBrain backed by the real Anthropic Messages API
-// (plans/phase-5-ai-agent.md 5.5). HTTP via libcurl, JSON via nlohmann-json
+// LlmBrain: an IBrain backed by the real Anthropic Messages API.
+// HTTP via libcurl, JSON via nlohmann-json
 // -- both scoped to agent/'s own CMakeLists.txt only (crdt/net/editor never
 // see these dependencies). Model choice, request/response shape, and
 // structured-output usage were taken from the `claude-api` skill at
-// implementation time (per the plan's explicit "decide then, not from
+// implementation time (an explicit "decide then, not from
 // memory" instruction), not from training-data recall.
 //
 // NEVER required for automated tests: every protocol/anchoring/accept-reject
@@ -37,9 +37,9 @@ struct LlmConfig {
     // document) rather than a true "distance from the most recent edit"
     // window, which would need extra position-tracking plumbing this phase
     // doesn't otherwise need; see llm_brain.cpp's mapExcerptToAnchors for
-    // how the SAME window also biases excerpt-matching, per the plan's "map
-    // excerpts back to Id anchors by searching near the agent's recent-
-    // observation window" instruction.
+    // how the SAME window also biases excerpt-matching: excerpts are mapped
+    // back to Id anchors by searching near the agent's recent-observation
+    // window.
     std::size_t maxDocumentChars = 6000;
     std::size_t maxOutputTokens = 2048;
     std::chrono::seconds requestTimeout{30};

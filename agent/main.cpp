@@ -1,4 +1,4 @@
-// AI participant peer -- Phase 5 (plans/phase-5-ai-agent.md). Headless
+// AI participant peer -- Phase 5. Headless
 // process: joins a room as just another CRDT replica (no TUI at all -- see
 // agent/runner.h) and proposes tracked-edit suggestions a human reviews in
 // the editor. FakeBrain by default; set ANTHROPIC_API_KEY to use LlmBrain

@@ -1,4 +1,4 @@
-// Stage D benchmark harness (plans/phase-2-crdt.md): replays the
+// Stage D benchmark harness: replays the
 // automerge-perf editing trace (bench/data/trace.json, produced by
 // bench/fetch_trace.sh -- run that first) through:
 //   1. crdt::BlockDocument   (the Stage C "after" story)
@@ -11,9 +11,9 @@
 // immediately after -- excludes the trace data itself and any one-off
 // materialization scratch space).
 //
-// An earlier probe (see git history / STATUS.md) measured naive Document at
+// An earlier probe (see git history) measured naive Document at
 // ~37s for the full 259,778-op trace in a Release build -- slow, but
-// tractable to run once, so unlike the phase file's contingency ("if
+// tractable to run once, so unlike the fallback contingency ("if
 // impractically slow, benchmark a documented prefix"), this harness runs
 // naive on the FULL trace too, not a prefix. Iterations(1) is used for both
 // CRDT replays specifically so Google Benchmark doesn't try to repeat a

@@ -7,7 +7,7 @@ namespace editor {
 // Adjusts a cursor byte-offset when a remote edit lands somewhere else in
 // the buffer, so the cursor stays "pinned" to the same logical character
 // it was pointing at rather than silently drifting -- this is the classic
-// off-by-one nest the phase plan calls out, so it's kept in exactly one,
+// off-by-one nest to get wrong, so it's kept in exactly one,
 // well-tested function (see cursor_adjust_test.cpp) rather than inlined
 // ad hoc wherever a remote op gets applied.
 //

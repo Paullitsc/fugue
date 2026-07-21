@@ -1,6 +1,6 @@
 #pragma once
 
-// The 8-color presence palette (plans/phase-4-presence-persistence.md 4.2):
+// The 8-color presence palette:
 // remote cursors, selections, and the status-bar peer list are all colored
 // by a peer's `colorIndex` (net::AwarenessState::colorIndex, assigned
 // server-side round-robin at join time -- see net/relay_server.cpp's

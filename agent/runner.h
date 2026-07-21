@@ -1,6 +1,6 @@
 #pragma once
 
-// Headless agent runner (plans/phase-5-ai-agent.md 5.1): wires a real
+// Headless agent runner: wires a real
 // net::Client to a real crdt::Document + crdt::OpBuffer -- the exact
 // pattern net/test_support.h's TestPeer and editor/network_bridge.cpp both
 // use, minus FTXUI (this process has no UI at all). Drives an IBrain on a
@@ -102,9 +102,9 @@ private:
     void withdraw(net::SuggestionId id);
     [[nodiscard]] net::SuggestionId generateSuggestionId();
     [[nodiscard]] bool underRateLimit(std::chrono::steady_clock::time_point now);
-    // Broadcasts this agent's own presence (plans/phase-5-ai-agent.md 5.1:
-    // "its cursor parks at the range it's currently reading/proposing --
-    // great demo detail"): anchored at the first outstanding suggestion's
+    // Broadcasts this agent's own presence ("its cursor parks at the range
+    // it's currently reading/proposing -- great demo detail"): anchored at
+    // the first outstanding suggestion's
     // anchorStart if we currently have any active proposals out, else END
     // (idle). Called once right after the join handshake completes (so
     // presence appears immediately, before any reconciliation has run) and

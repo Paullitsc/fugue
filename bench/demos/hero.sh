@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Hero demo (Phase 6, task 6.2 #1): two real `editor` clients, side by side
+# Hero demo: two real `editor` clients, side by side
 # in a tmux split, connected to a real `relay_server_main`, live-typing at
 # the same time -- demonstrates real-time sync and colored named remote
 # cursors.
@@ -25,16 +25,16 @@ start_relay
 
 tmux new-session -d -s "$SESSION" -x 200 -y 48
 tmux split-window -h -t "$SESSION"
-launch_editor "$SESSION:0.0" hero Alice alice
-launch_editor "$SESSION:0.1" hero Bob bob
+launch_editor "$SESSION:0.0" hero Paul paul
+launch_editor "$SESSION:0.1" hero Jane jane
 
 sleep 2.5 # let both connect and render before typing starts.
 
 (
-    type_into "$SESSION:0.0" "Alice: let's write the intro together." 0.06
+    type_into "$SESSION:0.0" "Paul: let's write the intro together." 0.06
     sleep 0.6
     tmux send-keys -t "$SESSION:0.0" Enter
-    type_into "$SESSION:0.1" "Bob: sounds good, I'll add the second line." 0.06
+    type_into "$SESSION:0.1" "Jane: sounds good, I'll add the second line." 0.06
     sleep 0.6
     tmux send-keys -t "$SESSION:0.1" Enter
     type_into "$SESSION:0.0" "Two terminals, one CRDT document." 0.06

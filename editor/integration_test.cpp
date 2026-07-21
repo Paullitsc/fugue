@@ -1,12 +1,11 @@
 // Integration tests exercising TextBuffer + EditorState + file_io together,
 // standing in for driving the real FTXUI editor through a scripted
-// open/edit/save cycle (see plans/phase-1-editor.md's Dogfood acceptance
+// open/edit/save cycle (the Dogfood acceptance
 // criterion). We can't easily simulate real terminal key events headlessly,
 // so this drives the same underlying machinery the FTXUI component calls.
 //
 // All scratch files live under the OS temp directory — nothing under this
-// repo (in particular nothing under plans/, which belongs to another
-// phase) is ever written to.
+// repo is ever written to.
 
 #include "editor_state.h"
 #include "file_io.h"

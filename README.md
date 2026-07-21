@@ -10,11 +10,10 @@ tracked-edit suggestions a human can accept or reject.
 
 ![Two editor clients live-typing with colored named cursors, synced through a real relay server](docs/demos/hero.gif)
 
-Built across six phases (single-user editor, pure CRDT library, networking,
-presence/persistence, AI participant, this benchmarking/write-up pass) —
-`plans/STATUS.md` has the full dated build log. The non-negotiable core is
-the pure CRDT library, verified by millions of randomized property-test
-trials with zero divergence.
+Built in stages — single-user editor, pure CRDT library, networking,
+presence/persistence, AI participant, then benchmarking/write-up. The
+non-negotiable core is the pure CRDT library, verified by millions of
+randomized property-test trials with zero divergence.
 
 | Configuration | ops/sec | wall-clock | bytes/char | peak mem |
 |---|---|---|---|---|
@@ -127,7 +126,7 @@ CRDT property, is what makes text editing feel right.** And no single
 global tie-break rule can stay non-interleaving in *both* directions once a
 third concurrent site is in play — Fugue's contribution is proving that
 "maximal" (not perfect) non-interleaving is the best any single-tiebreak
-algorithm can do. See `docs/INTERVIEW.md` §4 for the fuller argument.
+algorithm can do.
 
 ### Tombstones and block compression
 
@@ -187,7 +186,7 @@ convention:
 
 - **`crdt/` is a pure library** — zero includes from `editor/`, `net/`,
   FTXUI, or Asio, verified directly (not just claimed) during development.
-  This separation is itself an interview talking point: the same
+  This separation pays off directly: the same
   `Document`/`BlockDocument` is reused unmodified as the server's headless
   per-room replica, the property tests' subject, and the benchmark harness's
   subject.
@@ -201,8 +200,8 @@ convention:
 - **Presence and AI suggestions are deliberately NOT CRDT state** — both are
   per-client last-write-wins registers with no delta sync, structurally
   separated from `crdt::Document`/`OpBuffer` (see `net/awareness.h`/
-  `net/suggestion.h`'s own file-header comments, and `docs/INTERVIEW.md` §8
-  for why). Remote cursors and suggestion anchors are **CRDT-id-anchored,
+  `net/suggestion.h`'s own file-header comments for why). Remote cursors and
+  suggestion anchors are **CRDT-id-anchored,
   not byte-offset-anchored** (`crdt/anchor.h`), so they survive concurrent
   edits shifting everything around them.
 - **The AI agent is just another `net::Client` + `crdt::Document`** — no
@@ -251,10 +250,9 @@ exactly that kind of embarrassment.
 - **Sanitizer matrix**: `debug`, `asan-ubsan`, and `tsan` CMake presets, all
   green in this project's CI matrix (GCC + Clang on Linux, AppleClang on
   macOS for `debug`/`asan-ubsan`/`release`; a dedicated `tsan` job on Linux).
-  `docs/INTERVIEW.md` §6 has the real, dated list of what TSan/ASan actually
-  caught across this project's history — including a real upstream-asio TSan
-  finding that was root-caused, matched to a known issue, and confirmed
-  non-blocking rather than "fixed" by hiding it.
+  This project's history includes a real upstream-asio TSan finding that
+  was root-caused, matched to a known issue, and confirmed non-blocking
+  rather than "fixed" by hiding it.
 
 ## Benchmarks
 
@@ -266,7 +264,7 @@ bench/run_all.sh
 
 **Methodology**: Apple M4 (4P+6E cores), 16 GB RAM, macOS 26.5.1, Apple
 clang 21.0.0 (`-std=c++23`), CMake `release` preset (`CMAKE_BUILD_TYPE=Release`,
-no sanitizers) — never Debug, the plan's #1 pitfall for this phase.
+no sanitizers) — never Debug, the #1 pitfall for benchmarking a build like this.
 automerge-perf's `edit-by-index/editing-trace.js` (`automerge/automerge-perf`,
 fetched by `bench/fetch_trace.sh`): 259,778 edits (182,315 inserts + 77,463
 deletes), final text 104,852 chars — loader-verified against the documented
@@ -377,24 +375,23 @@ path, exactly as expected for an O(document size)-per-insert conflict scan
 largest leaf. Regenerate: `bench/run_flamegraph.sh` (macOS-only — uses
 `/usr/bin/sample` + Brendan Gregg's `flamegraph.pl`/`stackcollapse-sample.awk`,
 `brew install flamegraph`; not part of `run_all.sh`'s cross-platform "one
-command" for that reason — `samply` was tried first per the phase plan's
-tool-preference order and produces a real profile, but its own output is
+command" for that reason — `samply` was tried first and produces a real
+profile, but its own output is
 Firefox-Profiler JSON viewed via a local web UI, not an SVG file, so it
 doesn't produce this section's actual deliverable without a manual,
 non-scriptable browser export step).
 
 ## Evaluated and rejected
 
-From this project's own planning docs (`plans/OVERVIEW.md`'s tech-stack
-table) — one line of real reasoning each, not a feature-comparison table
-padded out for its own sake:
+One line of real reasoning each, not a feature-comparison table padded out
+for its own sake:
 
 - **QUIC** (MsQuic/quiche) — multiplexed streams and built-in TLS 1.3 are
   real advantages, but they solve problems this project doesn't have (the
   bottleneck is human typing speed, not packet loss); a tuned TCP relay is
   simpler to implement, debug, and reason about, and QUIC's real edge shows
-  up specifically under loss/reorder conditions this project's demo/interview
-  scale never hits.
+  up specifically under loss/reorder conditions this project's scale never
+  hits.
 - **P2P/WebRTC** — full NAT traversal (STUN/TURN/ICE) is a large amount of
   complexity for a CLI tool with no browser sandbox to leverage; a relay
   server is the pragmatic choice and still demonstrates the interesting
@@ -424,7 +421,7 @@ padded out for its own sake:
   project's own benchmarks point at: block compression's bytes/char win is
   damped by the still-uncompressed append-only op log (see
   [Benchmarks](#benchmarks) §1) — Eg-walker attacks exactly that residual
-  cost rather than the item/block storage this phase already optimized.
+  cost rather than the item/block storage already optimized here.
 - **Piece table / rope** for huge files — this project's storage is still
   O(document size) per positional lookup (`findItemPos`/`charPos`); a rope
   or piece-table layer underneath the CRDT id-to-position mapping would fix
@@ -471,8 +468,8 @@ cmake --preset release && cmake --build --preset release
 ./build/release/net/relay_server_main 8765
 
 # terminal 2 + 3: two collaborating editors
-./build/release/editor/editor --connect 127.0.0.1:8765 --doc demo --as Alice
-./build/release/editor/editor --connect 127.0.0.1:8765 --doc demo --as Bob
+./build/release/editor/editor --connect 127.0.0.1:8765 --doc demo --as Paul
+./build/release/editor/editor --connect 127.0.0.1:8765 --doc demo --as Jane
 
 # optional: an AI participant (deterministic FakeBrain unless
 # ANTHROPIC_API_KEY is set)
@@ -528,12 +525,4 @@ text.
 ## Docs
 
 - [`docs/WIRE_FORMAT.md`](docs/WIRE_FORMAT.md) — the wire protocol, as
-  implemented (not just as planned).
-- [`docs/INTERVIEW.md`](docs/INTERVIEW.md) — crib sheet: CRDT vs. OT,
-  convergence intuition, state vectors, the interleaving anomaly, tombstones
-  and Eg-walker, coroutines/strands and the real TSan/ASan bug history,
-  partition/reconnect behavior, why presence isn't a CRDT.
-- [`plans/OVERVIEW.md`](plans/OVERVIEW.md) / [`plans/STATUS.md`](plans/STATUS.md)
-  — the original plan and the full, dated build log across all six phases.
-- [`docs/research/blueprint.md`](docs/research/blueprint.md) — the original
-  research/planning document this project was scoped from.
+  implemented.

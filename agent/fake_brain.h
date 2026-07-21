@@ -1,8 +1,8 @@
 #pragma once
 
 // FakeBrain: the deterministic IBrain implementation that ships first and
-// stays forever as the thing all automated tests/demos use
-// (plans/phase-5-ai-agent.md 5.4) -- never requires an API key, never makes
+// stays forever as the thing all automated tests/demos use --
+// never requires an API key, never makes
 // a network call. All protocol/anchoring/accept-reject logic in this phase
 // is tested against FakeBrain, never LlmBrain.
 

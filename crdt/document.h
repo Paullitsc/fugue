@@ -33,7 +33,7 @@ struct Deferred {
 using ApplyResult = std::variant<Applied, Deferred>;
 
 // A pure, from-scratch YATA-style sequence CRDT. No I/O, no threading, no
-// dependency outside the standard library -- see plans/phase-2-crdt.md.
+// dependency outside the standard library.
 class Document {
 public:
     explicit Document(AgentId agent, IntegrateAlgorithm algo = IntegrateAlgorithm::YataMod);

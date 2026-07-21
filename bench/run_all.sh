@@ -44,7 +44,7 @@ mkdir -p "$RESULTS_DIR"
 
 # ---- 0. Hardware / toolchain fingerprint, for the README's methodology
 # caption -- printed AND saved, since "numbers without hardware/compiler
-# are meaningless" (phase plan pitfall). ---------------------------------
+# are meaningless"). -----------------------------------------------------
 {
     echo "=== bench/run_all.sh: hardware / toolchain fingerprint ==="
     date
@@ -70,7 +70,7 @@ fi
 echo "=== building release preset (bench targets + property tests) ==="
 cmake --build --preset release --target bench_replay bench_remote_apply bench_sync_payload unit_tests -j "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
 
-# Guard against the #1 pitfall the phase plan calls out by name: confirm
+# Guard against the #1 pitfall to watch out for here: confirm
 # the binaries we're about to run were actually compiled with
 # CMAKE_BUILD_TYPE=Release, not silently pointing at a debug build.
 BUILD_TYPE="$(grep -m1 '^CMAKE_BUILD_TYPE:' build/release/CMakeCache.txt | cut -d= -f2)"

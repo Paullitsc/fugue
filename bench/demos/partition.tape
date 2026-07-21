@@ -1,4 +1,4 @@
-# Phase 6, task 6.2 #2: partition demo -- disconnect, both sides edit
+# Partition demo -- disconnect, both sides edit
 # offline, reconnect, converge. Run from the repo root:
 # `vhs bench/demos/partition.tape` (see bench/demos/record_all.sh for the
 # one-command way to regenerate all three demo GIFs). Requires a Release

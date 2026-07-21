@@ -6,8 +6,8 @@
 // SuggestionTable::receive -- not just the pure encode/decode or pure
 // SuggestionTable logic net/suggestion_test.cpp already covers in isolation.
 //
-// The stale-suggestion accept race (plans/phase-5-ai-agent.md 5.2's
-// explicitly-required test) is covered end-to-end in agent/'s own loopback
+// The stale-suggestion accept race (an explicitly-required test) is
+// covered end-to-end in agent/'s own loopback
 // test, which drives a real FakeBrain-backed agent + two human-like peers;
 // this file focuses on the relay/transport side of the protocol only,
 // mirroring net/awareness_relay_test.cpp's scope for Awareness.
@@ -116,9 +116,9 @@ TEST_CASE("suggestion relay: Resolved removes the suggestion for every other mem
                        }));
 
     // bob accepts (broadcasts Resolved{Accepted}) -- carol's copy disappears
-    // too, exactly like the plan's "rejected/withdrawn suggestions disappear
-    // everywhere" acceptance criterion (accepted is symmetric with rejected
-    // here: both terminate the suggestion's lifecycle for every peer).
+    // too: rejected/withdrawn suggestions must disappear everywhere
+    // (accepted is symmetric with rejected here: both terminate the
+    // suggestion's lifecycle for every peer).
     bob.sendSuggestion(
         SuggestionMessage{Resolved{.suggestionId = 1, .outcome = ResolvedOutcome::Accepted}});
     REQUIRE(poll_until([&] { drain_all(all); },

@@ -4,7 +4,7 @@
 // net::Client to a CrdtText + EditorState pair, translating between
 // Client's message-passing callbacks (io-thread-safe, never touches
 // Document itself) and the concrete CRDT/editor types that DO live on the
-// UI thread. See plans/phase-3-network.md section 3.4 and
+// UI thread. See
 // net/client.h's file-level threading comment for the contract this
 // relies on.
 
@@ -27,9 +27,9 @@ namespace editor {
 // Called once, before any networking happens, so a CrdtText/Document can
 // exist and be fully editable in standalone/offline mode with no server
 // ever reachable -- see net/protocol.h's Hello doc comment for the full
-// rationale (the server assigning an id, per a literal reading of the
-// phase plan, is incompatible with offline-first startup since Document's
-// agent id is fixed at construction, before any handshake could occur).
+// rationale (the server assigning an id is incompatible with
+// offline-first startup since Document's agent id is fixed at
+// construction, before any handshake could occur).
 [[nodiscard]] crdt::AgentId generate_random_agent_id();
 
 class NetworkBridge {
@@ -106,7 +106,7 @@ public:
     // the resolved range still matches what was proposed, applies
     // crdtText_.erase(range)+crdtText_.insert(range, replacement) on THIS
     // client's own Document -- the agent's own process NEVER applies the
-    // edit, see plans/phase-5-ai-agent.md's #1 pitfall -- and adjusts the
+    // edit (a well-known pitfall to avoid) -- and adjusts the
     // local cursor via EditorState::note_external_edit (this edit lands
     // wherever the suggestion's range was, not necessarily at the cursor,
     // so it needs the same cursor-pinning treatment a remote edit gets, not
@@ -117,8 +117,7 @@ public:
     //
     // If the range has drifted since the proposal (net::checkSuggestionStale
     // says stale), applies nothing and broadcasts Resolved{Rejected}
-    // instead ("reject-with-stale" -- plans/phase-5-ai-agent.md 5.2's
-    // explicitly-required race).
+    // instead ("reject-with-stale" -- an explicitly-required race).
     //
     // Returns true iff the Document was actually mutated -- the caller
     // (editor_component.cpp) must then treat this exactly like any other

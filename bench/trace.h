@@ -1,8 +1,8 @@
 #pragma once
 
 // Loader for bench/data/trace.json (produced by bench/fetch_trace.sh from
-// automerge/automerge-perf's edit-by-index/editing-trace.js). See
-// plans/phase-2-crdt.md, Stage D.
+// automerge/automerge-perf's edit-by-index/editing-trace.js). Stage D of
+// the CRDT benchmark harness.
 //
 // trace.json is genuine JSON: {"finalText": "...", "edits": [[pos,del,ins],
 // ...]}. This loader is a small, purpose-built parser scoped to exactly that

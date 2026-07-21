@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# Shared helpers for the Phase 6 demo-recording scripts (bench/demos/*.sh),
+# Shared helpers for the demo-recording scripts (bench/demos/*.sh),
 # each driven by a matching *.tape file via `vhs` (bench/demos/record_all.sh).
 # Every demo runs the REAL relay_server_main/editor/agent binaries from a
 # Release build over real 127.0.0.1 sockets -- no faked terminal output,
-# matching every prior phase's "don't fake a demo" rule (see plans/STATUS.md's
-# Phase 3/4/5 log entries for the same real-process, tmux-driven pattern this
-# reuses for automated *recording* instead of a one-off manual run). Each demo
+# same real-process, tmux-driven pattern used for automated *recording*
+# instead of a one-off manual run. Each demo
 # script is self-contained and reproducible: wipes its own scratch data
 # directory before every run, uses a fixed port + doc name, and tears down
 # every process/tmux session it started on exit (success or failure).

@@ -1,4 +1,4 @@
-# Phase 6, task 6.2 #1: hero demo -- two real `editor` clients live-typing
+# Hero demo -- two real `editor` clients live-typing
 # side by side, connected through a real `relay_server_main`. Run from the
 # repo root: `vhs bench/demos/hero.tape` (see bench/demos/record_all.sh for
 # the one-command way to regenerate all three demo GIFs). Requires a Release

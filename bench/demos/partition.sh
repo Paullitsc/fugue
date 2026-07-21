@@ -1,11 +1,8 @@
 #!/usr/bin/env bash
-# Partition demo (Phase 6, task 6.2 #2): two real `editor` clients converge
+# Partition demo: two real `editor` clients converge
 # normally, the relay server is killed (simulating a network partition),
 # both sides keep editing fully offline, the server comes back, and both
-# reconnect and converge to byte-identical text -- the same real-process
-# scenario plans/STATUS.md's Phase 3 log describes running manually
-# ("[offline: reconnecting in N.Ns]" backoff, editing offline on both
-# sides, restart the server, both reconnect and converge"), scripted here
+# reconnect and converge to byte-identical text -- scripted here
 # for reproducible recording. See bench/demos/lib.sh for the shared
 # helpers and hero.sh for why this doesn't attach to tmux itself.
 #
@@ -20,8 +17,8 @@ start_relay
 
 tmux new-session -d -s "$SESSION" -x 200 -y 48
 tmux split-window -h -t "$SESSION"
-launch_editor "$SESSION:0.0" partition Alice alice
-launch_editor "$SESSION:0.1" partition Bob bob
+launch_editor "$SESSION:0.0" partition Paul paul
+launch_editor "$SESSION:0.1" partition Jane jane
 
 sleep 2.5 # let both connect and render.
 
@@ -32,8 +29,8 @@ sleep 2.5 # let both connect and render.
     stop_relay
     sleep 1.5 # let both clients notice the drop (reconnect backoff shows in the status bar).
 
-    type_into "$SESSION:0.0" "Alice offline edit." 0.05
-    type_into "$SESSION:0.1" "Bob offline edit." 0.05
+    type_into "$SESSION:0.0" "Paul offline edit." 0.05
+    type_into "$SESSION:0.1" "Jane offline edit." 0.05
     sleep 1.0
 
     start_relay

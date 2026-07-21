@@ -21,7 +21,7 @@ const std::vector<KeyBinding>& default_keymap() {
         {ftxui::Event::CtrlQ, Action::kQuit},
         // Phase 5: cycle/accept/reject AI suggestions -- see keymap.h's
         // Action enum comment for why these are Ctrl-modified rather than
-        // the plan's literal bare-letter sketch.
+        // plain bare letters.
         {ftxui::Event::CtrlN, Action::kSuggestionNext},
         {ftxui::Event::CtrlP, Action::kSuggestionPrev},
         {ftxui::Event::CtrlA, Action::kSuggestionAccept},

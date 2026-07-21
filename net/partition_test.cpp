@@ -1,5 +1,5 @@
-// Automated partition/reconnect regression test (plans/phase-3-network.md
-// 3.5's flagship acceptance criterion): disconnect one client (a real
+// Automated partition/reconnect regression test (the flagship
+// acceptance criterion for networked mode): disconnect one client (a real
 // socket close, via Client::stop()), both sides keep editing
 // independently while partitioned, reconnect (Client::start() again --
 // a full fresh Hello/Welcome + sync handshake, indistinguishable on the

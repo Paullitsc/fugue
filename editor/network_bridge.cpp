@@ -133,7 +133,7 @@ bool NetworkBridge::accept_suggestion(net::SuggestionId id) {
     }
 
     // NEVER the agent's own process -- this Document belongs to the human
-    // accepting the suggestion (plans/phase-5-ai-agent.md's #1 pitfall).
+    // accepting the suggestion (a well-known pitfall to avoid).
     // Uses CrdtText's arbitrary-position insert/erase (not
     // EditorState::insert_text/backspace, which are cursor-relative) since
     // the suggestion's range is wherever it is, not necessarily at the

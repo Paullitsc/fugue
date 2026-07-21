@@ -277,9 +277,8 @@ int run_collab(const std::string& filename,
 
 } // namespace
 
-// Editor entry point -- see plans/phase-1-editor.md (standalone),
-// plans/phase-3-network.md (networked mode), and
-// plans/phase-4-presence-persistence.md (--offline, persistence, presence).
+// Editor entry point -- supports standalone, networked, and
+// --offline (persistence, presence) modes.
 // Opens the file named on argv[1] (or starts an untitled empty buffer if
 // none is given), runs the FTXUI event loop, and exits when the user
 // quits (Ctrl-Q). Add `--connect HOST:PORT` to join a live collaborative

@@ -1,6 +1,6 @@
 #pragma once
 
-// Core CRDT value types. Per plans/OVERVIEW.md "Shared Contracts" -- this
+// Core CRDT value types. This
 // shape is frozen; see crdt/document.h for the Document API built on top.
 //
 // crdt/ is a pure library: no TUI, network, or OS I/O dependency anywhere in

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fetches the automerge-perf editing trace (automerge/automerge-perf,
 # edit-by-index/editing-trace.js) and converts it to bench/data/trace.json
-# for bench/trace.{h,cpp} to load. See plans/phase-2-crdt.md, Stage D.
+# for bench/trace.{h,cpp} to load. Stage D of the benchmark harness.
 #
 # bench/data/ is gitignored -- this script is how you (re)populate it. Run it
 # once before running bench_replay:

@@ -1,7 +1,7 @@
 #pragma once
 
-// Awareness cursor anchor resolution (plans/phase-4-presence-persistence.md
-// 4.2 / plans/OVERVIEW.md's Awareness schema section). A remote cursor is
+// Awareness cursor anchor resolution, matching the frozen Awareness state
+// schema. A remote cursor is
 // broadcast as an Id (which character it sits just before, in document
 // order) rather than a byte offset -- offsets shift under concurrent remote
 // edits, ids don't. `nullopt` is the wire schema's `END` sentinel: "no

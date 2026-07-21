@@ -1,6 +1,6 @@
 #pragma once
 
-// Stage C -- block/run-length compression (plans/phase-2-crdt.md). BlockDocument
+// Stage C -- block/run-length compression. BlockDocument
 // presents the exact same public API shape as Document (crdt/document.h) --
 // localInsert/localDelete/applyRemote/text/stateVector/diffSince, identical
 // signatures and semantics -- but stores contiguous runs of characters as
@@ -10,8 +10,8 @@
 // tests/crdt_properties.cpp) and as the "before" benchmark configuration.
 //
 // Scope: only the default YataMod conflict-resolution rule is implemented
-// here (see plans/phase-2-crdt.md, Stage C: "primarily target YataMod...
-// porting RGA/Fugue to blocks is a nice-to-have, not required") -- so, unlike
+// here -- Stage C primarily targets YataMod; porting RGA/Fugue to blocks is
+// a nice-to-have, not required -- so, unlike
 // Document, there is no IntegrateAlgorithm switch.
 
 #include "block.h"

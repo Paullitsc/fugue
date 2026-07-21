@@ -2,7 +2,7 @@
 
 // TextBuffer implementation backed by crdt::Document (+ crdt::OpBuffer for
 // applying remote ops) -- the seam Phase 1 built for exactly this swap
-// (see text_buffer.h). See plans/phase-3-network.md section 3.4.
+// (see text_buffer.h).
 
 #include "document.h"
 #include "op_buffer.h"

@@ -3,7 +3,7 @@ find_package(benchmark CONFIG REQUIRED)
 add_executable(bench_stub bench_stub.cpp)
 target_link_libraries(bench_stub PRIVATE benchmark::benchmark_main crdt)
 
-# Stage D (plans/phase-2-crdt.md): automerge-perf trace replay benchmarks.
+# Stage D: automerge-perf trace replay benchmarks.
 # Links benchmark::benchmark (NOT benchmark_main) -- bench_replay.cpp
 # provides its own main() so it can load+verify bench/data/trace.json (see
 # bench/fetch_trace.sh) before registering benchmarks. counting_allocator.cpp

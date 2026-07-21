@@ -84,7 +84,7 @@ struct SuggestionSource {
 // through the keymap table (see keymap.h). Ctrl-S saves `state.filename()`
 // via file_io; Ctrl-Q quits, prompting first if there are unsaved changes.
 // Ctrl-N/Ctrl-P cycle the focused suggestion (see keymap.h's Action enum
-// comment for why not the plan's literal bare "a"/"r"); Ctrl-A accepts,
+// comment for why not a literal bare "a"/"r"); Ctrl-A accepts,
 // Ctrl-R rejects it.
 //
 // `state` is taken BY REFERENCE (not moved in) and must outlive the

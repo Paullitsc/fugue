@@ -1,5 +1,5 @@
-// Tests ONLY makeBrain()'s selection logic (plans/phase-5-ai-agent.md 5.5's
-// required "graceful no-key degradation to FakeBrain, must be tested").
+// Tests ONLY makeBrain()'s selection logic (the required "graceful
+// no-key degradation to FakeBrain, must be tested").
 // Deliberately never calls LlmBrain::propose() anywhere in this file --
 // doing so would make a real network call, which must never happen from an
 // automated test (see the project-wide rule: never make CI or any

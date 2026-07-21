@@ -30,7 +30,7 @@
 //      replica (a different agent id, standing in for a peer that has never
 //      seen this document) via a small causal-deferral buffer -- crdt::
 //      OpBuffer for Document; BlockDocument has no OpBuffer overload (see
-//      op_buffer.h -- it is frozen to Document's shape per OVERVIEW.md's
+//      op_buffer.h -- it is frozen to Document's shape per the
 //      Shared Contracts), so this file carries the same minimal
 //      backend-generic buffer tests/crdt_properties.cpp already defines for
 //      exactly this reason, scoped locally here to avoid a cross-directory
@@ -70,7 +70,7 @@
 
 namespace {
 
-// crdt::OpBuffer (crdt/op_buffer.h) is frozen to Document& per OVERVIEW.md's
+// crdt::OpBuffer (crdt/op_buffer.h) is frozen to Document& per the
 // Shared Contracts -- BlockDocument has no buffer of its own. This is the
 // same minimal, backend-generic causal-deferral buffer
 // tests/crdt_properties.cpp defines (TestOpBuffer there) for the identical

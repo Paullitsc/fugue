@@ -1,7 +1,7 @@
 #pragma once
 
 // Binary encode/decode for Op, StateVector, and full-document snapshots.
-// Wire conventions (plans/OVERVIEW.md): unsigned LEB128 varints; strings and
+// Wire conventions: unsigned LEB128 varints; strings and
 // blobs are varint-length-prefixed. The decode side must never crash or hit
 // UB on malformed input -- every decoder returns std::expected and is a
 // libFuzzer target (tests/fuzz_decode.cpp).

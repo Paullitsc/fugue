@@ -433,8 +433,7 @@ void BlockDocument::applyInsertRemote(const InsertOp& op) {
     // Stage C performance target: it's only reached for genuinely
     // concurrent inserts (an origin that isn't simply "the current end of
     // the document"), which the automerge-perf trace replay (a single
-    // author, no concurrency) never exercises. Correctness first, per
-    // plans/phase-2-crdt.md.
+    // author, no concurrency) never exercises. Correctness first.
     const std::ptrdiff_t left = charPos(op.originLeft);
     const std::ptrdiff_t right = op.originRight ? charPos(*op.originRight) : kEndPos;
 

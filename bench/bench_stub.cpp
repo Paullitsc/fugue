@@ -5,7 +5,7 @@
 // Minimal real benchmark proving Google Benchmark links against the actual
 // crdt library (sequential single-replica typing). The automerge-perf trace
 // replay harness (naive vs. block, before/after numbers) is Stage D's full
-// deliverable -- see plans/phase-2-crdt.md and bench/fetch_trace.sh.
+// deliverable -- see bench/fetch_trace.sh.
 static void BM_SequentialLocalInsert(benchmark::State& state) {
     const auto n = static_cast<std::size_t>(state.range(0));
     for (auto _ : state) {

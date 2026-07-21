@@ -35,7 +35,7 @@ struct RemoteMark {
 // see PresenceSource's doc comment: this editor's own UI has no local
 // text-selection feature, so in practice every remote mark reaching here
 // is a caret; the range-rendering path exists for schema completeness
-// (OVERVIEW.md's awareness schema always carries anchor+head) and is
+// (the awareness schema always carries anchor+head) and is
 // exercised by tests, just not by this editor's own input handling today.
 ftxui::Element render_line(const std::string& line,
                            std::optional<size_t> cursor_col,

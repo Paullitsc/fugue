@@ -1,6 +1,6 @@
 // End-to-end "offline edit -> close -> reopen -> reconnect -> converge"
-// test (plans/phase-4-presence-persistence.md's flagship persistence
-// acceptance criterion): persist a client's Document to disk
+// test (the flagship persistence acceptance criterion): persist a
+// client's Document to disk
 // (crdt::storage), destroy that client object entirely, build a BRAND NEW
 // one by loading from disk (crdt::storage::load, with a different agent id
 // -- simulating a genuinely new process launch, see storage.h's doc

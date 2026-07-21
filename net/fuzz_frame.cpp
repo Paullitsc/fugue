@@ -4,7 +4,7 @@
 // layer: an arbitrary byte blob standing in for "everything after the
 // 4-byte length prefix" (i.e. bytes[0] is the topType byte) must never
 // crash / hit UB, no matter how malformed -- always a clean
-// std::expected error instead. See plans/phase-3-network.md 3.1/3.5.
+// std::expected error instead.
 //
 // This only fuzzes the PURE parsing (protocol.h has zero asio
 // dependency, deliberately, so it's fuzzable without a networking stack --
